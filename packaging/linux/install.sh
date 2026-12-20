@@ -1,32 +1,27 @@
 #!/bin/sh
 # Installs Arke for the current user, without root:
 #
-#   curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/cilxe/Arke_Custom/releases/latest/download/install.sh | sh
 #
 # - the program in ~/.local/arke.app, started by ~/.local/bin/arke
 # - Arke in the application menu: its entry and icons under ~/.local/share
 #
-# Run it again to update or repair; Arke also updates itself from the same tarball (Settings ›
-# Updates). `sh install.sh --uninstall` takes all of it away again (settings stay).
+# Run it again to update or repair (Arke_Custom has no in-app update channel). `sh install.sh
+# --uninstall` takes all of it away again (settings stay).
 #
-# Or, with --package, for the whole system through its package manager (apt, dnf, zypper or
-# pacman, with sudo), which then keeps Arke up to date:
-#
-#   curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh -s -- --package
-#
-# That adds Arke's signed package repository (github.com/Koimsurai/arke-packages), trusting its
-# key only if it is the one named below, and installs the package `arke`.
+# --package (the official signed package repository) is not available for Arke_Custom: this
+# fork has no package repository. Download the .deb, .rpm or Arch package from the release
+# page and install it with your package manager instead.
 #
 # ARKE_VERSION=0.13.0-rc.1  install that release instead of the newest one with Linux files
-# ARKE_CHANNEL=stable|rc    with --package: the repository's channel (stable once it has Arke for
-#                           Linux, else rc)
+# ARKE_CHANNEL              unused (kept for compatibility; Arke_Custom has one channel)
 # ARKE_BUNDLE_PATH=<file>   install this tarball (arke-<version>-linux-<arch>.tar.gz) instead of
 #                           downloading one
 #
 # Modelled on Zed's script/install.sh.
 set -eu
 
-repo=Koimsurai/Arke
+repo=cilxe/Arke_Custom
 app_id=io.github.koimsurai.Arke
 packages_site=https://koimsurai.github.io/arke-packages
 # The key the package repositories are signed with (Koimsurai/arke-packages' README), and the
@@ -148,9 +143,12 @@ newest_linux_release() {
     fetch "https://api.github.com/repos/$repo/releases?per_page=100" "$work/releases.json"
     found=$(tr ',' '\n' <"$work/releases.json" |
         sed -n "s|.*/releases/download/v\([^/\"]*\)/arke-\1-linux-$arch\.tar\.gz\".*|\1|p")
+    custom=$(printf '%s\n' "$found" | grep -e '-custom\.[0-9][0-9]*$' | head -n 1)
     stable=$(printf '%s\n' "$found" | grep -v -e - | head -n 1)
     rc=$(printf '%s\n' "$found" | grep -e '-rc\.[0-9][0-9]*$' | head -n 1)
-    if [ -n "$stable" ]; then
+    if [ -n "$custom" ]; then
+        echo "$custom"
+    elif [ -n "$stable" ]; then
         echo "$stable"
     elif [ -n "$rc" ]; then
         echo "Linux is in preview: installing the release candidate $rc" >&2
@@ -220,6 +218,7 @@ exec_word() {
 # --package: adds Arke's package repository for the system's package manager and installs `arke`
 # from it, so the package manager updates it from then on.
 install_package() {
+    fail "--package installs official Arke from its signed package repository, which Arke_Custom doesn't have: download the .deb, .rpm or Arch package from https://github.com/$repo/releases and install it with your package manager"
     if [ "$(id -u)" -eq 0 ]; then
         sudo=
     elif command -v sudo >/dev/null 2>&1; then

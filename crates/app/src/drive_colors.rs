@@ -58,7 +58,13 @@ fn key_of_text(text: &str) -> Option<String> {
         .or_else(|| text.strip_prefix(r"\??\"))
         .unwrap_or(text);
     let bytes = text.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    // A drive letter only when the colon ends it or a separator follows: on Linux `D:foo`
+    // is a legal folder name, not the D: drive.
+    if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes[2], b'\\' | b'/'))
+    {
         return Some((bytes[0].to_ascii_uppercase() as char).to_string());
     }
     if let Some(rest) = text.strip_prefix(r"\\") {
@@ -188,7 +194,11 @@ fn hue_of_text(text: &str) -> Option<f32> {
         .unwrap_or(text);
     let bytes = text.as_bytes();
     // A drive letter, local or mapped: `C:\...`, `C:` or `C:/...`.
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes[2], b'\\' | b'/'))
+    {
         let letter = f32::from(bytes[0].to_ascii_uppercase() - b'A');
         return Some((letter * 137.508) % 360.);
     }

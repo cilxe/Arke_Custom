@@ -29,7 +29,8 @@ GPU-rendered, written in Rust, one small exe.</p>
 >    cards are tinted by drive color, the active tab stands out, and folder icons can be tinted too.
 >    Settings › Appearance › Colors › *Drive colors*: **Off / Tabs / Tabs and folders**.
 >
-> Everything else is upstream Arke.
+> On Linux the conflict default applies, but trash-first replace (local files) and drive
+> colors are Windows features. Everything else is upstream Arke.
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
@@ -43,8 +44,9 @@ GPU-rendered, written in Rust, one small exe.</p>
 ### Download Arke_Custom
 
 **Arke_Custom builds are published on this repository's
-[Releases](https://github.com/cilxe/Arke_Custom/releases) page** (installer `arke-setup.exe` and
-portable `arke.exe` when a build is posted). If no build is listed yet, build from source — see
+[Releases](https://github.com/cilxe/Arke_Custom/releases) page** — Windows x64 and ARM64
+(installer and portable), Linux x86_64 and aarch64 (tarball, `.deb`, `.rpm` and Arch packages),
+each with a `.sha256` checksum. If no build is listed yet, build from source — see
 [Building from source](#building-from-source). The downloads on the upstream
 [Koimsurai/Arke](https://github.com/Koimsurai/Arke/releases) page are the **official Arke**, without
 the two custom features above.
@@ -151,7 +153,7 @@ for SMB compression, which helps text most; already compressed files gain less.<
 
 ## Install
 
-Both downloads are the same Arke_Custom, with the same features and updates:
+Both Windows downloads are the same Arke_Custom, with the same features:
 
 - **Installer**: adds Arke_Custom to the Start menu and to Settings › Apps, for your account without
   administrator approval, or for all users.
@@ -165,16 +167,19 @@ scoop bucket add arke https://github.com/Koimsurai/scoop-bucket
 scoop install arke/arke
 ```
 
-Arke_Custom's built-in updater still points at the **official** Arke releases — updating through it would replace this custom build with the official one, so keep automatic updates off and get new custom builds from this repository. The official Arke checks GitHub for a new version about once an hour and installs only files signed with its own key. The exes aren't code-signed for Windows, so SmartScreen may ask for confirmation the first time.
+Arke_Custom builds have **update checks turned off** (this fork has no signed update channel), so get new custom builds from this repository's Releases page by hand; don't install an official Arke update over this build or the custom features are lost. The exes aren't code-signed for Windows and carry no upstream minisign signature, so SmartScreen may ask for confirmation the first time — check the `.sha256` file next to the download. The installer and the Linux packages use the same app identity as official Arke, so installing one replaces an official install (settings are kept).
 
 ### Linux preview
 
-The official Arke runs on Linux too, as a preview that comes with the release candidates for now: X11 and Wayland,
-x86_64 and ARM64. This installs it in your home folder, without root:
+Arke_Custom runs on Linux too (upstream's Linux port is still a preview): X11 and Wayland,
+x86_64 and aarch64. This installs the newest Arke_Custom release in your home folder, without root:
 
 ```bash
-curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/cilxe/Arke_Custom/releases/latest/download/install.sh | sh
 ```
+
+The name-conflict default applies on Linux, but trash-first replace and drive colors are
+Windows features (saved server locations are colored by server name on both).
 
 [Packages, distributions and what works so far](https://github.com/Koimsurai/Arke/issues/65)
 

@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Checks that the pushed tag is the version xtask publishes: the Cargo.toml version for stable
-# (after cargo xtask version), the next version plus -rc.N for an RC. Writes channel= and number=
+# (after cargo xtask version), the next version plus -rc.N for an RC, the Cargo.toml version
+# plus -custom.N for an Arke_Custom release. Writes channel= and number=
 # to $GITHUB_OUTPUT. Used by every job of the release workflow that needs them.
 set -euo pipefail
 tag="${GITHUB_REF_NAME#v}"
 case "$tag" in
   *-rc.*) channel=rc; number="${tag##*-rc.}" ;;
-  *-*) echo "::error::unrecognized tag $GITHUB_REF_NAME (expected v1.2.3 or v1.2.3-rc.N)"; exit 1 ;;
+  *-custom.*) channel=custom; number="${tag##*-custom.}" ;;
+  *-*) echo "::error::unrecognized tag $GITHUB_REF_NAME (expected v1.2.3, v1.2.3-rc.N or v1.2.3-custom.N)"; exit 1 ;;
   *) channel=stable; number="" ;;
 esac
 args=("$channel")
 if [ -n "$number" ]; then
   if ! [[ "$number" =~ ^[0-9]+$ ]]; then
-    echo "::error::RC number in $GITHUB_REF_NAME is not a number"
+    echo "::error::number in $GITHUB_REF_NAME is not a number"
     exit 1
   fi
   args+=(--number "$number")

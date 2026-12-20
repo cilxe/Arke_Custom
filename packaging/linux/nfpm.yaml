@@ -23,7 +23,7 @@ description: |-
   GPU-rendered and written in Rust, with tabs, a preview pane and fast search;
   disks, networks and big folders never hold up the window.
 vendor: Koimsurai
-homepage: https://github.com/Koimsurai/Arke
+homepage: https://github.com/cilxe/Arke_Custom
 license: AGPL-3.0-only
 
 contents:

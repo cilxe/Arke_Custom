@@ -14,19 +14,19 @@
 //!                                                 changelogs (CHANGELOG.md, .zh-TW.md, .zh-CN.md)
 //!                                                 and move the highlights' pictures into
 //!                                                 crates/app/assets/whats_new
-//! cargo xtask release-version <stable|rc|nightly> [--number N]
+//! cargo xtask release-version <stable|rc|nightly|custom> [--number N]
 //!                                                 print the version a build would get
 //! cargo xtask i18n <status|report|check|missing|merge|add> ...
 //!                                                 translation helper for the locale files, and
 //!                                                 the tool that adds a language (i18n.rs)
 //! cargo xtask licenses                            regenerate THIRD_PARTY_LICENSES.md (cargo-about)
-//! cargo xtask build <stable|rc|nightly> [--number N] [--arch x64|arm64] [--fast]
+//! cargo xtask build <stable|rc|nightly|custom> [--number N] [--arch x64|arm64] [--fast]
 //!                                                 package the exes into dist/ (exe, installer,
 //!                                                 each with a .sha256, the exe's .pdb, notes,
 //!                                                 THIRD_PARTY_LICENSES.md); --fast builds the
 //!                                                 `release-fast` profile into dist-fast/, for
 //!                                                 trying a build on a device, never published
-//! cargo xtask publish <stable|rc|nightly> [--number N] [--arch x64|arm64] [--prebuilt]
+//! cargo xtask publish <stable|rc|nightly|custom> [--number N] [--arch x64|arm64] [--prebuilt]
 //!                                                 build (or with --prebuilt take what is in dist/),
 //!                                                 then upload to GitHub Releases (repo from
 //!                                                 release.toml; needs GITHUB_TOKEN; curl), each
@@ -54,7 +54,10 @@
 //!
 //! Versions: stable is the `Cargo.toml` version; RC is the version the pending changesets lead to
 //! plus `-rc.N`; nightly is that version plus `-nightly.YYYYMMDD`. So 0.2.0-nightly < 0.2.0-rc.1
-//! < 0.2.0, which is how the update check compares them.
+//! < 0.2.0, which is how the update check compares them. Custom (Arke_Custom, this fork) is the
+//! `Cargo.toml` version plus `-custom.N`: the upstream release it is based on, with the fork's
+//! changes. A custom build has no signed update channel (the fork has no upstream signing key),
+//! so it is built with update checks off and published unsigned, with SHA-256 checksums.
 
 #![expect(
     clippy::print_stdout,
@@ -520,13 +523,29 @@ fn release_version(channel: &str, args: &[String]) -> Result<String> {
             fmt_triple(next_version(&changes)?),
             today()
         )),
-        other => bail!("unknown channel: {other} (stable, rc, nightly)"),
+        // Arke_Custom: based on the released upstream version in Cargo.toml, not on pending
+        // changesets, so the tag names the upstream release it carries.
+        "custom" => {
+            let base = fmt_triple(current_version()?);
+            let number = if let Some(n) = value_of(args, "--number") {
+                n.parse::<u32>()
+                    .with_context(|| format!("invalid --number: {n}"))?
+            } else {
+                let tags = git(&["tag", "-l", &format!("v{base}-custom.*")]).unwrap_or_default();
+                u32::try_from(tags.lines().count()).unwrap_or(0) + 1
+            };
+            Ok(format!("{base}-custom.{number}"))
+        }
+        other => bail!("unknown channel: {other} (stable, rc, nightly, custom)"),
     }
 }
 
 /// Release notes: this version's CHANGELOG section for stable, pending changesets for RC and
 /// nightly.
 fn release_notes(channel: &str, version: &str) -> String {
+    if channel == "custom" {
+        return custom_notes(version);
+    }
     if channel == "stable" {
         let changelog = std::fs::read_to_string(root().join("CHANGELOG.md")).unwrap_or_default();
         let head = format!("## {version}");
@@ -542,6 +561,84 @@ fn release_notes(channel: &str, version: &str) -> String {
         return "(No changes recorded for this build.)".into();
     }
     section(&changes, "en")
+}
+
+/// Arke_Custom release notes: what this fork adds to the upstream release it is based on, and
+/// where the custom features do and don't reach. Kept in step with README.md.
+fn custom_notes(version: &str) -> String {
+    let base = version.split("-custom.").next().unwrap_or(version);
+    format!(
+        "\
+## Arke_Custom {version}
+
+A custom build of the official [Arke](https://github.com/Koimsurai/Arke) **v{base}**, with two
+added features. Everything else is upstream Arke. This is not an official release.
+
+### What's new vs. upstream
+
+1. **Name-conflict handling** — Settings › File operations › Copy and move › *On name conflict*:
+   **Ask every time** (default) / **Replace all** / **Keep both** / **Skip**, saved persistently.
+   On **Windows**, when a file is replaced the original is **moved to the Recycle Bin first** and
+   the new file placed only after that succeeds; if recycling fails (file in use, network share,
+   too large for the bin, no permission) the item fails with a report instead of silently
+   overwriting, and **Ctrl+Z restores the original**. On **Linux** the conflict default applies,
+   but a local copy/move replace still overwrites directly — trash-first replace is
+   Windows-only for local files for now (downloads from a server/phone and archive extraction
+   do send the original to the trash first on both platforms, without Ctrl+Z restore).
+2. **Drive colors** — every Windows drive gets a stable automatic color, **customizable per
+   drive** (preset palette or `#RRGGBB`, with reset). Tabs, sidebar drive-row backgrounds and
+   Home drive cards are tinted by drive color, the active tab stands out, and folder icons can
+   be tinted too (Settings › Appearance › Colors › *Drive colors*: **Off / Tabs / Tabs and
+   folders**). On Linux there are no drive letters, so local folders are not tinted; saved
+   server locations (SFTP/WebDAV) are colored by server name on both platforms.
+
+### Downloads
+
+Windows x64 and ARM64: installer (`-setup.exe`) or portable exe. Linux x86_64 and aarch64:
+tarball (with `install.sh`), `.deb`, `.rpm` and Arch packages. The installer and the Linux
+packages use the same app identity as official Arke, so installing one replaces an official
+install (settings are kept).
+
+### Signing and updates
+
+This custom build is **not code-signed for Windows** and carries no upstream minisign
+signature, so SmartScreen may ask for confirmation the first time. Every file has a `.sha256`
+checksum next to it; the workflow also publishes GitHub build-provenance attestations for the
+binaries when available (`gh attestation verify <file> --repo cilxe/Arke_Custom`). Custom builds
+have **update checks turned off** (there is no signed update channel for this fork): download
+new custom builds from this repository's Releases page by hand, and don't install an official
+Arke update over this build or the custom features are lost.
+
+---
+
+## Arke_Custom {version}（中文说明）
+
+基于官方 [Arke](https://github.com/Koimsurai/Arke) **v{base}** 的自定义版，新增两处功能，其余与
+官方版一致。本版不是官方发布。
+
+1. **同名冲突处理**——设置 › 文件操作 › 复制和移动 › *同名冲突处理*：**每次询问**（默认）/
+   **全部替换** / **全部保留两者** / **全部跳过**，持久保存。**Windows** 上替换时先把原同名
+   文件**移到回收站**，成功后才放入新文件；移回收站失败（文件占用、网络共享、超出回收站
+   容量、无权限）时该项报错，绝不静默覆盖，**Ctrl+Z 可还原原文件**。**Linux** 上冲突默认
+   同样生效，但本地复制/移动的替换仍是直接覆盖——“替换先入回收站”本地文件目前只有
+   Windows 版有（从服务器/手机下载、解压替换在两个平台都会先把原文件移入回收站，但不能 Ctrl+Z 还原）。
+2. **盘符颜色**——每个 Windows 盘符有稳定的自动颜色，**可按盘自定义**（预设色板或
+   `#RRGGBB`，可重置）。标签页、侧边栏盘符行背景、主页盘符卡片按盘符颜色染色，当前标签
+   更醒目，文件夹图标也可染色（设置 › 外观 › 颜色 › *盘符颜色*：**关 / 标签页 /
+   标签页和文件夹**）。Linux 没有盘符，本地文件夹不染色；保存的服务器位置（SFTP/WebDAV）
+   在两个平台都按服务器名染色。
+
+Windows 有 x64 / ARM64 安装包与便携版；Linux 有 x86_64 / aarch64 的 tarball（附
+`install.sh`）、`.deb`、`.rpm` 与 Arch 包。安装包与 Linux 包沿用官方 Arke 的应用标识，
+安装会原地替换官方版（设置保留）。
+
+本自定义版**未做 Windows 代码签名**，也没有上游 minisign 签名，首次运行 SmartScreen 可能
+要求确认。每个文件旁都有 `.sha256` 校验文件；构建流程可用时还会发布 GitHub 构建来源证明
+（`gh attestation verify <文件> --repo cilxe/Arke_Custom`）。自定义版**关闭了更新检查**
+（本 fork 没有签名更新通道）：新版请到本仓库 Releases 页手动下载，不要用官方版更新覆盖，
+否则自定义功能会丢失。
+"
+    )
 }
 
 /// Lists changes grouped by major, minor and patch, in `lang`.
@@ -1205,7 +1302,14 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     // Before compiling: the exe embeds this file.
     cmd_licenses()?;
     let commit = git(&["rev-parse", "--short=8", "HEAD"]).unwrap_or_default();
-    let repo = releases_repo();
+    // A custom build has no signed update channel: baking in a releases repo would make it
+    // offer updates it must then refuse (no signature it trusts), or worse, official ones.
+    // Empty disables update checks; new custom builds are downloaded by hand.
+    let repo = if channel == "custom" {
+        String::new()
+    } else {
+        releases_repo()
+    };
     println!("building Arke {version} ({channel})...");
     let linux = cfg!(target_os = "linux");
     let arches = if linux {
@@ -1435,8 +1539,15 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         !args.iter().any(|a| a == "--fast"),
         "--fast builds are for trying on a device; publish builds the release profile"
     );
-    // Before creating the release: nothing goes out unsigned.
-    let key = signing_key()?;
+    // Before creating the release: nothing goes out unsigned. A custom release is the one
+    // exception: this fork has no upstream signing key, so it goes out with SHA-256 checksums
+    // and build-provenance attestations instead of minisign signatures, and says so in its
+    // notes. A key in the environment is ignored for custom, never used to sign as upstream.
+    let key = if channel == "custom" {
+        None
+    } else {
+        Some(signing_key()?)
+    };
     let (version, packaged) = if args.iter().any(|a| a == "--prebuilt") {
         prebuilt(args)?
     } else {
@@ -1452,7 +1563,7 @@ fn cmd_publish(args: &[String]) -> Result<()> {
     // The README's `latest/download` links: the same files under names without the version. Only
     // a stable release is "latest". Arke itself takes the files with the version in their name;
     // these get a checksum and a signature too, so a download through the links can be verified.
-    let fixed = if channel == "stable" {
+    let fixed = if channel == "stable" || channel == "custom" {
         make_latest_copies(&packaged, &version)?
     } else {
         Vec::new()
@@ -1464,21 +1575,30 @@ fn cmd_publish(args: &[String]) -> Result<()> {
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
         let sha = file.with_file_name(format!("{name}.sha256"));
-        let sig = sign(file, &name, &version, &key)?;
         uploads.push((file.clone(), name.clone()));
         uploads.push((sha, format!("{name}.sha256")));
-        uploads.push((sig, format!("{name}.minisig")));
+        if let Some(key) = &key {
+            let sig = sign(file, &name, &version, key)?;
+            uploads.push((sig, format!("{name}.minisig")));
+        }
     }
     for lang in LANGS {
+        // The other languages' files are upstream's changelogs; a custom release's notes are
+        // its own (English and Chinese in one file), so only those go up.
+        if channel == "custom" && lang != "en" {
+            continue;
+        }
         let file = if lang == "en" {
             notes_path.clone()
         } else {
             root().join(notes::changelog_file(lang))
         };
         let name = notes_asset(&version, lang);
-        let sig = sign(&file, &name, &version, &key)?;
-        uploads.push((file, name.clone()));
-        uploads.push((sig, format!("{name}.minisig")));
+        uploads.push((file.clone(), name.clone()));
+        if let Some(key) = &key {
+            let sig = sign(&file, &name, &version, key)?;
+            uploads.push((sig, format!("{name}.minisig")));
+        }
     }
     uploads.push((root().join("dist").join(LICENSES), LICENSES.to_owned()));
     // Each Windows exe's symbols, for reading crash logs (#1356). Not signed: Arke never downloads
@@ -1535,9 +1655,19 @@ fn cmd_publish(args: &[String]) -> Result<()> {
             "releases",
             Some(&serde_json::json!({
                 "tag_name": tag,
-                "name": format!("Arke {version}"),
+                "name": if channel == "custom" {
+                    format!("Arke_Custom {version}")
+                } else {
+                    format!("Arke {version}")
+                },
                 "body": release_page(&repo, &version, &packaged, &notes),
-                "prerelease": channel != "stable",
+                // A custom release is this fork's current build, not a preview of upstream's.
+                "prerelease": channel != "stable" && channel != "custom",
+                "make_latest": if channel == "stable" || channel == "custom" {
+                    "true"
+                } else {
+                    "false"
+                },
                 "draft": true,
             })),
         )?,
@@ -1568,7 +1698,14 @@ fn cmd_publish(args: &[String]) -> Result<()> {
     let published = api(
         "PATCH",
         &format!("releases/{id}"),
-        Some(&serde_json::json!({ "draft": false })),
+        Some(&serde_json::json!({
+            "draft": false,
+            "make_latest": if channel == "stable" || channel == "custom" {
+                "true"
+            } else {
+                "legacy"
+            },
+        })),
     )?;
     ensure!(
         published["draft"] == false,
@@ -1642,6 +1779,28 @@ mod tests {
         assert_eq!(parse_triple("0.12.3").unwrap(), (0, 12, 3));
         let err = parse_triple("1.x").unwrap_err();
         assert_eq!(err.to_string(), "unrecognized version: 1.x");
+    }
+
+    /// A custom release is the upstream version in Cargo.toml plus `-custom.N`, and its notes
+    /// say what the fork adds and that it is unsigned.
+    #[test]
+    fn custom_version_and_notes() {
+        let args = ["--number".to_owned(), "3".to_owned()];
+        let version = release_version("custom", &args).unwrap();
+        assert_eq!(
+            version,
+            format!("{}-custom.3", fmt_triple(current_version().unwrap()))
+        );
+        let notes = release_notes("custom", &version);
+        assert!(notes.contains(&format!("Arke_Custom {version}")));
+        assert!(notes.contains("not code-signed"));
+        assert!(notes.contains("Windows-only for local files"));
+        // Asset names carry the custom version, never the plain upstream one.
+        assert_eq!(exe_name(&version, ARCHES[0]), format!("arke-{version}.exe"));
+        assert_eq!(
+            linux_names(&version, LINUX_ARCHES[1])[0],
+            format!("arke-{version}-linux-aarch64.tar.gz")
+        );
     }
 
     #[test]

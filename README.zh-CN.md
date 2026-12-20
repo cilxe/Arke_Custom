@@ -26,7 +26,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 >    可恢复自动）。标签页、侧边栏盘符行背景、主页磁盘卡片按所在盘染色，当前标签更醒目，
 >    还可选择文件夹图标一并染色。设置 › 外观 › 颜色 › **盘符颜色**：**关 / 标签页 / 标签页和文件夹**。
 >
-> 其余功能与官方 Arke 一致。
+> Linux 上同名冲突默认同样生效，但“替换先入回收站”（本地文件）和盘符颜色是 Windows 功能。其余功能与官方 Arke 一致。
 
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
@@ -40,8 +40,9 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 ### 下载 Arke_Custom
 
 **Arke_Custom 自定义版构建发布在本仓库的
-[Releases](https://github.com/cilxe/Arke_Custom/releases) 页面**（有构建时提供安装版
-`arke-setup.exe` 与便携版 `arke.exe`）。若暂时没有构建发布，可[从源代码编译](#从源代码编译)。
+[Releases](https://github.com/cilxe/Arke_Custom/releases) 页面**——Windows x64 与 ARM64
+（安装版与便携版）、Linux x86_64 与 aarch64（tarball、`.deb`、`.rpm` 与 Arch 包），
+每个文件都附 `.sha256` 校验文件。若暂时没有构建发布，可[从源代码编译](#从源代码编译)。
 上游 [Koimsurai/Arke](https://github.com/Koimsurai/Arke/releases) 的下载是**官方 Arke**，
 不含上面两处自定义功能。
 
@@ -130,7 +131,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 
 ## 安装
 
-两种下载是同一个 Arke_Custom，功能和更新方式都一样：
+两种 Windows 下载是同一个 Arke_Custom，功能一样：
 
 - **安装版**：添加到开始菜单和“设置 › 应用”。装给自己的账户不需要管理员批准，也可以装给所有用户。
 - **便携版**：只有一个 exe，放在哪个文件夹都能运行。要删除就用 设置 › 关于与更新 › **从这台电脑卸载 Arke**。
@@ -142,15 +143,17 @@ scoop bucket add arke https://github.com/Koimsurai/scoop-bucket
 scoop install arke/arke
 ```
 
-Arke_Custom 内置的更新检查仍指向**官方** Arke 发布，通过它更新会把自定义版换成官方版本，请保持自动更新关闭，新版自定义构建从本仓库获取。官方 Arke 大约每小时向 GitHub 检查一次新版本，而且只安装用自己密钥签名过的文件。exe 没有 Windows 的代码签名，第一次运行时 SmartScreen 可能会让你确认。
+Arke_Custom 构建**关闭了更新检查**（本 fork 没有签名更新通道），新版请到本仓库 Releases 页手动下载；不要用官方版更新覆盖，否则自定义功能会丢失。exe 未做 Windows 代码签名，也没有上游 minisign 签名，第一次运行时 SmartScreen 可能会让你确认——请核对下载文件旁的 `.sha256`。安装包与 Linux 包沿用官方 Arke 的应用标识，安装会原地替换官方版（设置保留）。
 
 ### Linux 预览版
 
-官方 Arke 也能在 Linux 上运行，目前是随候选版（RC）发布的预览版，支持 X11 和 Wayland、x86_64 和 ARM64。下面的命令会装到你的主目录，不需要 root：
+Arke_Custom 也能在 Linux 上运行（上游 Linux 移植仍是预览版），支持 X11 和 Wayland、x86_64 和 aarch64。下面的命令会把最新 Arke_Custom 版装到你的主目录，不需要 root：
 
 ```bash
-curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/cilxe/Arke_Custom/releases/latest/download/install.sh | sh
 ```
+
+同名冲突默认在 Linux 上同样生效，但“替换先入回收站”和盘符颜色是 Windows 功能（保存的服务器位置在两个平台都按服务器名染色）。
 
 [安装包、支持的发行版和目前可用的功能](https://github.com/Koimsurai/Arke/issues/65)（英文）
 
