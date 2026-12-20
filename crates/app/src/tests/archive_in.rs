@@ -88,7 +88,7 @@ fn new_files(world: &World) -> PathBuf {
 }
 
 /// The system deletes what it is told to.
-fn deletes(world: &World) {
+pub(super) fn deletes(world: &World) {
     *world.shell.on_op.lock() = Some(Box::new(|op| {
         let FileOp::Delete { paths, recycle } = op else {
             panic!("{op:?}");

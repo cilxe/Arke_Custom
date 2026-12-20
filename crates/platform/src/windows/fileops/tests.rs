@@ -580,8 +580,13 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
         fs::read_to_string(into.join(r"sub\c.txt")).unwrap(),
         "new c"
     );
-    let Some(Undo::Remove(made)) = undo_step else {
-        panic!("a copy's undo removes what it made");
+    // The replaced original went to the Recycle Bin first, so undoing removes what the
+    // copy made and then puts the original back.
+    let Some(Undo::Then(steps)) = undo_step else {
+        panic!("a replacing copy's undo removes what it made, then restores the original");
+    };
+    let [Undo::Remove(made), Undo::PutBack(restore)] = steps.as_slice() else {
+        panic!("undo steps: {steps:?}");
     };
     assert!(
         !made
@@ -589,6 +594,25 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
             .any(|p| arke_core::path::key(p) == arke_core::path::key(&into)),
         "the folder merged into is not the copy's to remove: {made:?}"
     );
+    assert_eq!(restore.len(), 1, "{restore:?}");
+    assert_eq!(restore[0].parent, into);
+    assert_eq!(restore[0].name, "a.txt");
+    assert_eq!(
+        undo_tracked(
+            &Undo::Then(steps),
+            None,
+            &Arc::new(crate::types::OpProgress::default())
+        )
+        .map_err(|e| e.to_string()),
+        Ok(OpOutcome::Done)
+    );
+    assert_eq!(
+        fs::read_to_string(&old_a).unwrap(),
+        "old a",
+        "undo brings the replaced original back"
+    );
+    assert!(!into.join("b (2).txt").exists(), "undo removes the copy");
+    assert!(!into.join(r"sub\c.txt").exists(), "undo removes the copy");
 
     // Taken after Arke looked: refused and reported, and what is there stays.
     let late = sb.file(r"src\late.txt", "new late");

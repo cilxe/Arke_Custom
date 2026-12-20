@@ -247,6 +247,8 @@ fn a_file_is_replaced_only_as_agreed() {
     assert_eq!(failed[0].reason, FailReason::NameTaken);
     assert_eq!(std::fs::read(&target).unwrap(), b"mine");
 
+    // Replacing sends the original to the Recycle Bin first; the fake system deletes for real.
+    super::archive_in::deletes(&world);
     let seen = std::fs::metadata(&target).unwrap();
     let agreed = SettledOp {
         items: vec![Placed {
