@@ -855,7 +855,7 @@ pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
     use std::collections::HashSet;
     let done: Vec<PathBuf> = match undo {
         Undo::PutBack(items) => items.iter().map(|i| i.parent.join(&i.name)).collect(),
-        Undo::Remove(_) => Vec::new(),
+        Undo::Remove(_) | Undo::Then(_) => Vec::new(),
     };
     // Looked up once per source, in a set: in the list, recycling 20,000 files held the UI thread
     // for 8 s when it ended (20,000 × 20,000 path comparisons).
@@ -898,13 +898,14 @@ pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
         // A copy cancelled halfway: copy again the sources whose copies were made (same name),
         // or all of them when the copies were renamed ("x - Copy").
         FileOp::Copy { sources, dest } => {
-            let made: HashSet<&std::ffi::OsStr> = match undo {
-                Undo::Remove(paths) => paths.iter().filter_map(|p| p.file_name()).collect(),
-                Undo::PutBack(_) => HashSet::new(),
-            };
+            let made: Vec<&std::ffi::OsStr> = undo
+                .created()
+                .iter()
+                .filter_map(|p| p.file_name())
+                .collect();
             let kept: Vec<PathBuf> = sources
                 .iter()
-                .filter(|s| s.file_name().is_some_and(|n| made.contains(n)))
+                .filter(|s| s.file_name().is_some_and(|n| made.contains(&n)))
                 .cloned()
                 .collect();
             Some(FileOp::Copy {

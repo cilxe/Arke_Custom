@@ -663,6 +663,33 @@ pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> 
         .into_any_element()
 }
 
+/// A folder icon in a drive's color (plugin patch arke-drive-colors): [`kind_icon`]'s
+/// layers at the amber folder's lightnesses in `hue`.
+pub(crate) fn folder_icon_tinted(size: Pixels, hue: f32) -> AnyElement {
+    let layer = |icon: Icon, color: gpui::Rgba| {
+        svg()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(size)
+            .path(icon.path())
+            .text_color(color)
+    };
+    let (back, front, deep, paper, lip) = crate::drive_colors::folder_palette(hue);
+    let base = div().relative().size(size).flex_none();
+    if size <= small_icon() {
+        return base
+            .child(layer(Icon::FolderBack, back))
+            .child(layer(Icon::FolderFront, front))
+            .into_any_element();
+    }
+    base.child(layer(Icon::FolderLgBack, deep))
+        .child(layer(Icon::FolderLgPaper, paper))
+        .child(layer(Icon::FolderLgFront, front))
+        .child(layer(Icon::FolderLgLip, lip))
+        .into_any_element()
+}
+
 /// A kind's icon: folders are two amber layers, files a picture of their kind
 /// (`crate::file_icons`). Where the file is known, [`entry_icon`] or [`typed_icon`] tell more.
 pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {

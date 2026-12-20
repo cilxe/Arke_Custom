@@ -12,6 +12,7 @@ use super::rows::{
 };
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
+use crate::explorer::ConflictDefault;
 use crate::explorer::drop_policy::DragDefault;
 use crate::settings::{NavScope, Settings, SettingsStore};
 use crate::text_input::{InputEvent, TextInput};
@@ -231,6 +232,31 @@ pub(super) fn drag_default(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyE
             &drag_default_options(),
             p.s.drag_default,
             |st, v| st.drag_default = v,
+            p.ui,
+        ),
+    )
+}
+
+/// What a copy or move does when a name is already taken (plugin patch arke-conflict-default).
+pub(super) fn conflict_default_options() -> [(ConflictDefault, Cow<'static, str>); 4] {
+    [
+        (ConflictDefault::Ask, t!("settings.conflict_default_ask")),
+        (ConflictDefault::Replace, t!("conflict.all_replace")),
+        (ConflictDefault::KeepBoth, t!("conflict.all_keep_both")),
+        (ConflictDefault::Skip, t!("conflict.all_skip")),
+    ]
+}
+
+pub(super) fn conflict_default(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Copy,
+        t!("settings.conflict_default"),
+        Some(t!("settings.conflict_default_desc")),
+        choice(
+            "conflict-default",
+            &conflict_default_options(),
+            p.s.conflict_default,
+            |st, v| st.conflict_default = v,
             p.ui,
         ),
     )

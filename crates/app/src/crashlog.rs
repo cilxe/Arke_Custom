@@ -262,9 +262,9 @@ pub(crate) fn init() {
         // The session bus client logs each connection's handshake (Linux).
         builder.filter_module("zbus", log::LevelFilter::Warn);
     }
-    // Tests check the file path in a child process of their own.
-    let release = !cfg!(debug_assertions) || (cfg!(test) && std::env::var_os(TEST_CHILD).is_some());
-    let to_file = release && std::env::var_os("ARKE_LOG_STDERR").is_none();
+    // Arke custom build: log to the file even in debug_assertions builds (GUI subsystem,
+    // no console), so startup failures stay diagnosable like in release builds.
+    let to_file = std::env::var_os("ARKE_LOG_STDERR").is_none();
     let path = crate::paths::log_file();
     if to_file && let Some(path) = path {
         let dir = path

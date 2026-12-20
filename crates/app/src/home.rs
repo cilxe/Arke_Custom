@@ -304,8 +304,10 @@ fn card_bg(selected: bool) -> gpui::Rgba {
     }
 }
 
-/// A drive's usage bar, `used` being the fraction in use.
-fn usage_bar(used: f32) -> gpui::Div {
+/// A drive's usage bar, `used` being the fraction in use. With drive colors on the
+/// fill is the drive's own color, red only when nearly full (plugin patch
+/// arke-drive-colors, keeping #716's warning).
+fn usage_bar(used: f32, tint: Option<crate::drive_colors::Tint>) -> gpui::Div {
     div()
         .h(usage_h())
         .w_full()
@@ -316,8 +318,29 @@ fn usage_bar(used: f32) -> gpui::Div {
                 .h_full()
                 .w(gpui::relative(used.clamp(0., 1.)))
                 .rounded(theme::R_FULL)
-                .bg(theme::usage_fill(used)),
+                .bg(match tint {
+                    Some(tint) if used <= theme::USAGE_DANGER => tint.base(),
+                    _ => theme::usage_fill(used),
+                }),
         )
+}
+
+/// A drive or share card's drive color with drive colors on (arke-drive-colors), for
+/// the card's wash, icon and usage bar; `None` with drive colors off or no drive.
+fn card_tint(
+    path: Option<&std::path::Path>,
+    icon: Icon,
+    cx: &App,
+) -> Option<crate::drive_colors::Tint> {
+    if !matches!(icon, Icon::Drive | Icon::NetDrive) {
+        return None;
+    }
+    let settings = &SettingsStore::try_global(cx)?.read(cx).settings;
+    settings
+        .drive_colors
+        .tabs()
+        .then(|| crate::drive_colors::resolve(path?, &settings.drive_color_custom))
+        .flatten()
 }
 
 /// The space of a place that has a card among the drives (`Some(None)`: no space known), or `None`
@@ -1407,17 +1430,18 @@ impl HomePage {
                 1. - free as f32 / total as f32
             }
         });
+        // The card wears its drive color like the sidebar's drive rows do, so Home and
+        // the sidebar tell the same legend (plugin patch arke-drive-colors).
+        let tint = card_tint(menu_path.as_deref(), icon, cx);
+        let glyph = tint.map_or(theme::text_muted(), |tint| tint.base());
         // A locked BitLocker drive wears a lock (#623).
         let visual = match (&menu_path, icon) {
-            (Some(root), Icon::Drive) => {
-                crate::assets::drive_icon(icon, card_icon(), theme::text_muted(), root)
-            }
-            (Some(path), _) => {
-                crate::assets::place_visual(path, icon, card_icon(), theme::text_muted())
-            }
+            (Some(root), Icon::Drive) => crate::assets::drive_icon(icon, card_icon(), glyph, root),
+            (Some(path), _) => crate::assets::place_visual(path, icon, card_icon(), glyph),
             (None, _) => crate::assets::tinted(icon, card_icon(), theme::text_muted()),
         };
         let card = div()
+            .relative()
             .id(id)
             .a11y_lazy(gpui::Role::Button, || {
                 crate::a11y::item_label(&text, &[detail.as_deref().unwrap_or_default()])
@@ -1434,6 +1458,20 @@ impl HomePage {
             .border_color(theme::line())
             .cursor(card_cursor())
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
+            .when_some(tint, |d, tint| {
+                // Over the card's own background and the hover wash, under its contents:
+                // the picked card's wash is stronger, with the drive color as its edge.
+                let mut edge = tint.base();
+                edge.a = 0.85;
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(theme::r_8())
+                        .bg(tint.row_wash(selected))
+                        .when(selected, |d| d.border_1().border_color(edge)),
+                )
+            })
             .child(visual)
             .child(
                 div()
@@ -1443,7 +1481,7 @@ impl HomePage {
                     .flex_col()
                     .gap(theme::s_4())
                     .child(card_label(label))
-                    .children(used.map(usage_bar))
+                    .children(used.map(|used| usage_bar(used, tint)))
                     .children(detail.map(|d| {
                         div()
                             .truncate()

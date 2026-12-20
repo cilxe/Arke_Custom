@@ -90,6 +90,7 @@ mod crashlog;
 mod demo_phone;
 mod disk_turns;
 mod drive_check;
+mod drive_colors;
 mod explorer;
 mod external;
 mod file_icons;

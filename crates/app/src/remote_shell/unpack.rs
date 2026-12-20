@@ -319,7 +319,8 @@ impl RemoteShell {
         &self,
         op: &SettledOp,
         items: &[Placed],
-        progress: &OpProgress,
+        owner: Option<crate::shell::WindowRef>,
+        progress: &Arc<OpProgress>,
         created: &mut Vec<PathBuf>,
         failed: &mut Vec<ItemFailure>,
     ) -> Result<Vec<(Placed, PathBuf)>, ShellError> {
@@ -359,7 +360,25 @@ impl RemoteShell {
         }
         let mut result = self.take(&wanted, progress);
         for (part, target) in swaps {
-            let swapped = result.is_ok().then(|| std::fs::rename(&part, &target));
+            // The file being replaced goes to the Recycle Bin first; if it can't,
+            // the new one is dropped and the original stays.
+            let recycled = result.is_ok().then(|| {
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    self.recycle_local_original(&target, owner, progress)
+                } else {
+                    Ok(())
+                }
+            });
+            let swapped = match recycled {
+                Some(Ok(())) => Some(std::fs::rename(&part, &target)),
+                Some(Err(failure)) => {
+                    failed.push(failure);
+                    // Not out after all: a move must not delete it from the archive.
+                    out.retain(|(_, place)| place != &target);
+                    None
+                }
+                None => None,
+            };
             // Gone already once it has taken the place.
             let _ = std::fs::remove_file(&part);
             if let Some(Err(error)) = swapped {

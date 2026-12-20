@@ -4375,6 +4375,46 @@ settings.drag_default_copy:
   it: Copia sempre
   pl: Zawsze kopiuj
   uk: Завжди копіювати
+settings.conflict_default:
+  en: "On name conflict"
+  zh-TW: "同名衝突處理"
+  zh-CN: "同名冲突处理"
+settings.conflict_default_desc:
+  en: "When copying or moving onto a name that is already taken. Anything that can't be handled this way is still asked about."
+  zh-TW: "複製或移動時遇到同名項目如何處理。無法按此方式處理的項目仍會詢問。"
+  zh-CN: "复制或移动时遇到同名项目如何处理。无法按此方式处理的项目仍会询问。"
+settings.conflict_default_ask:
+  en: "Ask every time"
+  zh-TW: "每次詢問"
+  zh-CN: "每次询问"
+settings.drive_colors:
+  en: "Drive colors"
+  zh-TW: "磁碟機顏色"
+  zh-CN: "盘符颜色"
+settings.drive_colors_desc:
+  en: "Each drive gets its own color: tabs, the sidebar drive rows and Home drive cards say which drive they are on. Shares and servers are colored by name."
+  zh-TW: "每個磁碟機一種顏色，標籤頁、側邊欄磁碟機列與首頁磁碟機卡片一眼看出屬於哪個磁碟機。共用與伺服器按名稱配色。"
+  zh-CN: "每个盘符一种颜色，标签页、侧边栏盘符行和主页磁盘卡片一眼看出属于哪个盘。共享和服务器按名称配色。"
+settings.drive_colors_off:
+  en: "Off"
+  zh-TW: "關"
+  zh-CN: "关"
+settings.drive_colors_tabs:
+  en: "Tabs"
+  zh-TW: "標籤頁"
+  zh-CN: "标签页"
+settings.drive_colors_tabs_folders:
+  en: "Tabs and folders"
+  zh-TW: "標籤頁和資料夾"
+  zh-CN: "标签页和文件夹"
+settings.drive_colors_auto:
+  en: "Automatic"
+  zh-TW: "自動"
+  zh-CN: "自动"
+settings.drive_colors_reset_all:
+  en: "Reset all drive colors"
+  zh-TW: "全部恢復自動配色"
+  zh-CN: "全部恢复自动配色"
 settings.warn_extension:
   en: "Warn when changing a file extension"
   zh-TW: "變更副檔名時先提醒"

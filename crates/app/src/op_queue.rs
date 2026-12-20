@@ -146,6 +146,7 @@ impl Claim {
                 )
             }
             Undo::Remove(paths) => (paths.clone(), Load::Light),
+            Undo::Then(_) => (undo.touched(), Load::Sized),
         };
         Self::new(drives, paths.iter().map(PathBuf::as_path), load).heavy_off_disk()
     }
@@ -683,6 +684,7 @@ pub(crate) fn undo_paths(undo: &Undo) -> Vec<PathBuf> {
             .flat_map(|i| [PathBuf::from(&i.now), i.parent.clone()])
             .collect(),
         Undo::Remove(paths) => paths.clone(),
+        Undo::Then(steps) => steps.iter().flat_map(undo_paths).collect(),
     }
 }
 

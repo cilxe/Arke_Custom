@@ -32,6 +32,7 @@ mod cloud;
 mod columns;
 mod compare;
 mod confirm;
+mod conflict_default;
 mod conflict_dialog;
 mod conflicts;
 mod copying;
@@ -144,6 +145,7 @@ pub(crate) use bar_layout::edit_layout_button;
 pub(crate) use confirm::{ConfirmButton, ConfirmKeys, confirm_keys};
 // What the Properties window asks before and after a rename, as the list does.
 pub(crate) use confirm::{admin_item, extension_changed};
+pub(crate) use conflict_default::ConflictDefault;
 pub(crate) use conflicts::Answers;
 #[cfg(test)]
 pub(crate) use conflicts::Choice;
@@ -160,7 +162,9 @@ pub(crate) use view::cells::RENAME_MAX_LINES;
 pub(crate) use view::cells::date_cell;
 pub(crate) use view::cells::location_box;
 pub(crate) use view::cells::shown_file_name;
-pub(crate) use view::cells::{entry_icon, entry_visual, kind_icon, path_icon, typed_icon};
+pub(crate) use view::cells::{
+    entry_icon, entry_visual, folder_icon_tinted, kind_icon, path_icon, typed_icon,
+};
 #[cfg(test)]
 pub(crate) use view::decor::drawn;
 pub(crate) use view::list::grid_columns;
@@ -1324,6 +1328,11 @@ pub(crate) struct DisplayPrefs {
     pub(crate) search_in_path: bool,
     /// The pane bar as arranged (`layout.rs`), worked out when the settings change.
     pub(crate) bar: crate::layout::Bar,
+    /// Drive colors (settings; plugin patch arke-drive-colors): folder icons in the
+    /// fuller mode take the color of the drive the folder shown is on.
+    pub(crate) drive_colors: crate::drive_colors::DriveColors,
+    /// The user's own drive colors (settings), for the folder icons above.
+    pub(crate) drive_color_custom: crate::drive_colors::Custom,
 }
 
 impl DisplayPrefs {
@@ -1343,6 +1352,8 @@ impl DisplayPrefs {
             preview_pane: settings.preview_pane,
             search_in_path: top_bar::tabs_in_title_bar_of(settings),
             bar: crate::layout::Bar::of(settings),
+            drive_colors: settings.drive_colors,
+            drive_color_custom: settings.drive_color_custom.clone(),
         }
     }
 }
@@ -1722,6 +1733,8 @@ impl Explorer {
             self.display.bar = bar;
             cx.notify();
         }
+        self.display.drive_colors = settings.drive_colors;
+        self.display.drive_color_custom = settings.drive_color_custom.clone();
         self.display.show_extensions = settings.show_extensions;
         self.display.show_checkboxes = settings.show_checkboxes;
         self.display.status_chip = settings.status_chip;

@@ -418,6 +418,10 @@ pub enum Undo {
     PutBack(Vec<PutBack>),
     /// Items the operation created (copies, new folders and files): recycled, so still recoverable.
     Remove(Vec<PathBuf>),
+    /// Plugin patch arke-conflict-default: steps undone one after another, in order. A copy that
+    /// replaced a file (the original went to the Recycle Bin first) is undone by recycling the
+    /// copy, then putting the original back from the bin.
+    Then(Vec<Undo>),
 }
 
 /// One item to put back (see [`Undo::PutBack`]).
@@ -433,15 +437,16 @@ pub struct PutBack {
 
 impl Undo {
     /// Whether the undo touches no item.
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// Number of items the undo touches.
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         match self {
             Self::PutBack(items) => items.len(),
             Self::Remove(paths) => paths.len(),
+            Self::Then(steps) => steps.iter().map(Self::len).sum(),
         }
     }
 
@@ -450,6 +455,8 @@ impl Undo {
         match self {
             Self::PutBack(items) => items.first().map(|i| i.parent.as_path()),
             Self::Remove(paths) => paths.first().and_then(|p| p.parent()),
+            // Where the last step puts things back is where the user ends up looking.
+            Self::Then(steps) => steps.iter().rev().find_map(Self::target_dir),
         }
     }
 
@@ -462,6 +469,39 @@ impl Undo {
                 .flat_map(|item| [PathBuf::from(&item.now), item.parent.join(&item.name)])
                 .collect(),
             Self::Remove(paths) => paths.clone(),
+            Self::Then(steps) => steps.iter().flat_map(Self::touched).collect(),
+        }
+    }
+
+    /// Plugin patch arke-conflict-default: the items the operation created, when its undo
+    /// removes them (also as the first step of a replacing copy's undo).
+    pub fn created(&self) -> &[PathBuf] {
+        match self {
+            Self::Remove(paths) => paths,
+            Self::Then(steps) => steps.first().map_or(&[], Self::created),
+            Self::PutBack(_) => &[],
+        }
+    }
+
+    /// Plugin patch arke-conflict-default: `undo` (what undoes the copy or move itself) with
+    /// putting back the originals a replace sent to the Recycle Bin (`restore`) after it, so
+    /// Ctrl+Z brings the originals back once the new files are out of the way. A move's own
+    /// PutBack and the restore merge into one list, in that order; anything else runs as steps.
+    pub fn with_restore(undo: Option<Undo>, restore: Vec<PutBack>) -> Option<Undo> {
+        if restore.is_empty() {
+            return undo;
+        }
+        match undo {
+            None => Some(Self::PutBack(restore)),
+            Some(Self::PutBack(mut items)) => {
+                items.extend(restore);
+                Some(Self::PutBack(items))
+            }
+            Some(Self::Then(mut steps)) => {
+                steps.push(Self::PutBack(restore));
+                Some(Self::Then(steps))
+            }
+            Some(other) => Some(Self::Then(vec![other, Self::PutBack(restore)])),
         }
     }
 }
@@ -697,6 +737,69 @@ impl SettledOp {
             || replaced
                 .iter()
                 .any(|seen| path_key(&seen.path) == key && seen.is(found))
+    }
+
+    /// Plugin patch arke-conflict-default: the same operation with every file a replace would
+    /// write over first sent to the Recycle Bin by `recycle`, so a mistaken replace can be
+    /// undone from the bin. `recycle` is given the item and the file as the user saw it
+    /// ([`Seen`]); it must refuse a target that is no longer that file, and answers where the
+    /// original went (`Ok(Some(..))`, for undo), that nothing was there any more (`Ok(None)`),
+    /// or why it couldn't go (`Err(..)`). An item whose original couldn't be recycled is left
+    /// out and reported in the failures: it is never written over instead. Items that replace
+    /// nothing are untouched. Also returns how to put the recycled originals back.
+    pub fn recycle_first(
+        &self,
+        recycle: &mut dyn FnMut(&Placed, &Seen) -> Result<Option<PutBack>, ItemFailure>,
+    ) -> (SettledOp, Vec<PutBack>, Vec<ItemFailure>) {
+        use arke_core::failure::FailReason;
+        use arke_core::path::key as path_key;
+        let mut items = Vec::with_capacity(self.items.len());
+        let mut replaced = self.replaced.clone();
+        let mut restore = Vec::new();
+        let mut failed = Vec::new();
+        for item in &self.items {
+            if item.landing != Landing::Replaces {
+                items.push(item.clone());
+                continue;
+            }
+            let target = item.target();
+            let seen = target.as_ref().and_then(|target| {
+                let key = path_key(target);
+                replaced
+                    .iter()
+                    .position(|seen| path_key(&seen.path) == key)
+                    .map(|ix| replaced[ix].clone())
+            });
+            let Some(seen) = seen else {
+                // A replace with no file recorded for it: nothing may be written over.
+                failed.push(ItemFailure::new(
+                    item.source.clone(),
+                    FailReason::NameTaken,
+                    String::new(),
+                ));
+                continue;
+            };
+            match recycle(item, &seen) {
+                Ok(back) => {
+                    restore.extend(back);
+                    replaced.retain(|kept| path_key(&kept.path) != path_key(&seen.path));
+                    items.push(Placed {
+                        landing: Landing::Free,
+                        ..item.clone()
+                    });
+                }
+                Err(failure) => failed.push(failure),
+            }
+        }
+        (
+            SettledOp {
+                items,
+                replaced,
+                ..self.clone()
+            },
+            restore,
+            failed,
+        )
     }
 }
 
@@ -1619,5 +1722,105 @@ mod tests {
             ),
             "a rename that only changes case"
         );
+    }
+
+    /// Plugin patch arke-conflict-default: a replace first sends the original to the Recycle
+    /// Bin and then lands as a free name; an original that can't be recycled leaves its item
+    /// out, reported, never written over; other items are untouched.
+    #[test]
+    fn a_replace_recycles_the_original_first() {
+        use arke_core::failure::FailReason;
+        let seen = |path: &str| Seen {
+            path: PathBuf::from(path),
+            size: 10,
+            modified: Some(SystemTime::UNIX_EPOCH),
+        };
+        let op = SettledOp {
+            items: vec![
+                placed("/s/a.txt", "/dst", Landing::Replaces),
+                placed("/s/b.txt", "/dst", Landing::Replaces),
+                placed("/s/c.txt", "/dst", Landing::Free),
+            ],
+            replaced: vec![seen("/dst/a.txt"), seen("/dst/b.txt")],
+            ..SettledOp::plain(copy(&["/s/a.txt", "/s/b.txt", "/s/c.txt"], "/dst"))
+        };
+        let mut asked = Vec::new();
+        let (settled, restore, failed) = op.recycle_first(&mut |item, seen| {
+            asked.push(seen.path.clone());
+            if seen.path.ends_with("b.txt") {
+                Err(ItemFailure::new(
+                    item.source.clone(),
+                    FailReason::InUse,
+                    String::new(),
+                ))
+            } else {
+                Ok(Some(PutBack {
+                    now: "bin/a.txt".into(),
+                    parent: PathBuf::from("/dst"),
+                    name: "a.txt".into(),
+                }))
+            }
+        });
+        assert_eq!(asked, [PathBuf::from("/dst/a.txt"), "/dst/b.txt".into()]);
+        assert_eq!(
+            settled.items,
+            [
+                placed("/s/a.txt", "/dst", Landing::Free),
+                placed("/s/c.txt", "/dst", Landing::Free),
+            ],
+            "the item whose original stayed is left out"
+        );
+        assert_eq!(
+            settled.replaced,
+            [seen("/dst/b.txt")],
+            "only the unrecycled original is still recorded"
+        );
+        assert_eq!(restore.len(), 1);
+        assert_eq!(restore[0].now, "bin/a.txt");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].path, PathBuf::from("/s/b.txt"));
+        assert_eq!(failed[0].reason, FailReason::InUse);
+
+        // Nothing there any more: the item lands free, with nothing to put back.
+        let (settled, restore, failed) = op.recycle_first(&mut |_, _| Ok(None));
+        assert_eq!(settled.items.len(), 3);
+        assert!(settled.replaced.is_empty() && restore.is_empty() && failed.is_empty());
+    }
+
+    /// Plugin patch arke-conflict-default: undoing a replacing copy recycles the copy, then
+    /// puts the original back; undoing a replacing move moves the new file back, then restores
+    /// the original, in one list in that order.
+    #[test]
+    fn undo_restores_the_recycled_original_after_the_new_file() {
+        let back = PutBack {
+            now: "bin/a.txt".into(),
+            parent: PathBuf::from("/dst"),
+            name: "a.txt".into(),
+        };
+        assert_eq!(
+            Undo::with_restore(
+                Some(Undo::Remove(vec![PathBuf::from("/dst/a.txt")])),
+                vec![back.clone()]
+            ),
+            Some(Undo::Then(vec![
+                Undo::Remove(vec![PathBuf::from("/dst/a.txt")]),
+                Undo::PutBack(vec![back.clone()]),
+            ]))
+        );
+        let moved = PutBack {
+            now: "/dst/a.txt".into(),
+            parent: PathBuf::from("/s"),
+            name: "a.txt".into(),
+        };
+        assert_eq!(
+            Undo::with_restore(Some(Undo::PutBack(vec![moved.clone()])), vec![back.clone()]),
+            Some(Undo::PutBack(vec![moved, back.clone()]))
+        );
+        assert_eq!(
+            Undo::with_restore(None, vec![back.clone()]),
+            Some(Undo::PutBack(vec![back])),
+            "a copy that failed after recycling still undoes to the original"
+        );
+        assert_eq!(Undo::with_restore(None, Vec::new()), None);
     }
 }

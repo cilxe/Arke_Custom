@@ -12,7 +12,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::PCWSTR;
 
 use super::engine::{finish, run};
-use super::perform::with_failures;
+use super::perform::{and_then, with_failures};
 use super::recorder::Recorder;
 use super::recycle_bin::forget_recycled;
 use super::{Com, Guard, HIDE_PROGRESS, TopItems, WINDOWS_ASKS, failures, message, shell_item};
@@ -44,12 +44,12 @@ pub fn undo_tracked(
         // Undoing a copy recycles the copies: count those like any recycle.
         top: match undo {
             Undo::Remove(paths) => Some(TopItems::new(paths, &[])),
-            Undo::PutBack(_) => None,
+            Undo::PutBack(_) | Undo::Then(_) => None,
         },
         // Putting items back asks nothing (`undo_with`): one whose old name is taken now stays
         // where it is, reported, and nothing there is replaced.
         guard: match undo {
-            Undo::PutBack(_) => Some(Guard::new(Vec::new())),
+            Undo::PutBack(_) | Undo::Then(_) => Some(Guard::new(Vec::new())),
             Undo::Remove(_) => None,
         },
     }
@@ -80,6 +80,18 @@ fn undo_with(
     let touched = undo.touched();
     let _watches = arke_core::watches::hold(touched.iter().map(PathBuf::as_path));
     match undo {
+        // Plugin patch arke-conflict-default: steps in order (recycle the copy, then put
+        // the original it replaced back from the bin).
+        Undo::Then(steps) => {
+            let mut result = Ok(OpOutcome::Done);
+            for step in steps {
+                result = and_then(result, undo_with(step, owner, silent, sink));
+                if matches!(result, Ok(OpOutcome::Cancelled)) {
+                    break;
+                }
+            }
+            result
+        }
         // Created items already gone count as undone.
         Undo::Remove(paths) => {
             // More than the Recycle Bin holds: Windows asks about it, as for its own undo.

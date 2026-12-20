@@ -23,7 +23,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::drop_policy::Role;
-use crate::explorer::{DropPlace, kind_icon, path_icon};
+use crate::explorer::{DropPlace, folder_icon_tinted, kind_icon, path_icon};
 use crate::place_names::share_label;
 use crate::settings::{SettingsStore, SidebarSection};
 use crate::shell::{KnownFolder, Place, PlaceKind};
@@ -514,6 +514,11 @@ impl Sidebar {
             None
         };
         let key = tree_key(favorite, depth, path);
+        // A drive's or share's row is washed in its drive color, the tabs' legend
+        // (plugin patch arke-drive-colors); other rows keep the stock background.
+        let drive_tint = matches!(icon, TreeIcon::Place(Icon::Drive | Icon::NetDrive))
+            .then(|| drive_row_tint(path, cx))
+            .flatten();
         if !here
             && let Some(current) = current
             && current.starts_with(path)
@@ -554,6 +559,20 @@ impl Sidebar {
                         .child(glide.mark(row_look()))
                 })
                 .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
+                .when_some(drive_tint, |d, tint| {
+                    // Behind the row's contents: the current row's selection and the
+                    // hover wash draw under this, so both still show through it.
+                    let mut edge = tint.base();
+                    edge.a = 0.85;
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(theme::r_8())
+                            .bg(tint.row_wash(here))
+                            .when(here, |d| d.border_1().border_color(edge)),
+                    )
+                })
                 .child(Self::tree_chevron(
                     Rc::clone(&shared),
                     depth,
@@ -564,16 +583,24 @@ impl Sidebar {
                     cx,
                 ))
                 .child(match icon {
+                    // A drive's row carries its drive color, the tabs' legend
+                    // (plugin patch arke-drive-colors).
                     TreeIcon::Place(Icon::Drive) => crate::assets::drive_icon(
                         Icon::Drive,
                         theme::icon(),
-                        theme::text_muted(),
+                        drive_tint.map_or(theme::text_muted(), |tint| tint.base()),
                         path,
+                    ),
+                    TreeIcon::Place(Icon::NetDrive) => crate::assets::place_visual(
+                        path,
+                        Icon::NetDrive,
+                        theme::icon(),
+                        drive_tint.map_or(theme::text_muted(), |tint| tint.base()),
                     ),
                     TreeIcon::Place(icon) => {
                         crate::assets::place_visual(path, icon, theme::icon(), theme::text_muted())
                     }
-                    TreeIcon::Folder => kind_icon(FileKind::Folder, theme::icon()),
+                    TreeIcon::Folder => folder_row_icon(path, cx),
                     TreeIcon::Custom(image) => gpui::img(image)
                         .size(theme::icon())
                         .flex_none()
@@ -582,7 +609,7 @@ impl Sidebar {
                 })
                 .child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
-                    None => tree_label(label, space).into_any_element(),
+                    None => tree_label(label, space, drive_tint).into_any_element(),
                 })
                 // A favorite's own row takes drops where it is drawn in the list
                 // (`Self::pin_list_row`), which knows its place there.
@@ -766,7 +793,7 @@ impl Sidebar {
             .child(path_icon(path, theme::icon()))
             .child(match renaming {
                 Some(input) => crate::place_names::rename_box(input),
-                None => tree_label(label, None).into_any_element(),
+                None => tree_label(label, None, None).into_any_element(),
             })
             .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
                 // One open per click, however many clicks: a double-click doesn't open it twice.
@@ -1674,7 +1701,11 @@ impl Sidebar {
 /// the bar hangs just under it: with the name and the bar centered together, the name sat above
 /// the icon's middle and the drives looked out of step with the folders above them. The line is
 /// the tight one, so the bar sits close under the name, and the bar is a hairline (2 px).
-fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
+fn tree_label(
+    label: String,
+    space: Option<DriveSpace>,
+    tint: Option<crate::drive_colors::Tint>,
+) -> impl IntoElement {
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
         if crate::place_names::letter_suffix(&label).is_none() {
@@ -1725,7 +1756,11 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
                         .h_full()
                         .w(relative(space.used))
                         .rounded(theme::R_FULL)
-                        .bg(theme::usage_fill(space.used)),
+                        // The drive's own color, red only when nearly full (#716's warning).
+                        .bg(match tint {
+                            Some(tint) if space.used <= theme::USAGE_DANGER => tint.base(),
+                            _ => theme::usage_fill(space.used),
+                        }),
                 ),
         )
 }
@@ -2014,5 +2049,36 @@ mod tests {
             );
         }
         assert_eq!(parse_tree_key("sidebar-home"), None);
+    }
+}
+
+/// A drive's or share's sidebar row color with drive colors on (plugin patch
+/// arke-drive-colors): the row's wash, its icon and its usage bar all take it, so the
+/// row is the legend the tabs are read against. `None` with drive colors off.
+fn drive_row_tint(path: &Path, cx: &App) -> Option<crate::drive_colors::Tint> {
+    let settings = SettingsStore::try_global(cx)?;
+    let settings = &settings.read(cx).settings;
+    settings
+        .drive_colors
+        .tabs()
+        .then(|| crate::drive_colors::resolve(path, &settings.drive_color_custom))
+        .flatten()
+}
+
+/// A tree folder's icon: in its drive's color in the fuller drive-colors mode, the plain
+/// amber folder otherwise.
+fn folder_row_icon(path: &Path, cx: &App) -> AnyElement {
+    let Some(settings) = SettingsStore::try_global(cx) else {
+        return kind_icon(FileKind::Folder, theme::icon());
+    };
+    let settings = &settings.read(cx).settings;
+    match settings
+        .drive_colors
+        .folders()
+        .then(|| crate::drive_colors::resolve(path, &settings.drive_color_custom))
+        .flatten()
+    {
+        Some(tint) => folder_icon_tinted(theme::icon(), tint.hue),
+        None => kind_icon(FileKind::Folder, theme::icon()),
     }
 }

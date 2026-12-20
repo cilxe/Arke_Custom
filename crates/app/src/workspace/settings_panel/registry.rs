@@ -623,6 +623,17 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["sidebar color"])
     .holds(plain!(tint, |s| Cow::Owned(appearance::tint_label(s.tint)))),
     Row::new(
+        (P::Appearance, G::Colors, 55),
+        "drive-colors",
+        "settings.drive_colors",
+        appearance::drive_colors,
+    )
+    .words(&["drive", "color", "colour", "tab", "disk"])
+    .holds(plain!(drive_colors, |s| label_of(
+        &appearance::drive_colors_options(),
+        &s.drive_colors
+    ))),
+    Row::new(
         (P::Appearance, G::Colors, 60),
         "background",
         "settings.background",
@@ -1135,6 +1146,24 @@ pub(super) static ROWS: &[Row] = &[
     .holds(plain!(drag_default, |s| label_of(
         &files::drag_default_options(),
         &s.drag_default
+    ))),
+    Row::new(
+        (P::FileOps, G::Copy, 15),
+        "conflict-default",
+        "settings.conflict_default",
+        files::conflict_default,
+    )
+    .words(&[
+        "conflict",
+        "replace",
+        "overwrite",
+        "same name",
+        "keep both",
+        "skip",
+    ])
+    .holds(plain!(conflict_default, |s| label_of(
+        &files::conflict_default_options(),
+        &s.conflict_default
     ))),
     Row::new(
         (P::FileOps, G::Copy, 20),

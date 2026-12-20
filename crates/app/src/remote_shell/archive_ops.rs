@@ -226,6 +226,8 @@ impl RemoteShell {
             Undo::PutBack(items) => items
                 .iter()
                 .find_map(|i| place_of(Path::new(&i.now)).or_else(|| place_of(&i.parent))),
+            // A replacing copy on disk, never in an archive.
+            Undo::Then(_) => None,
         }?;
         let known = self
             .archive_done
@@ -248,6 +250,7 @@ impl RemoteShell {
                 recycle: true,
             })],
             Undo::PutBack(items) => moves_back(items),
+            Undo::Then(_) => Vec::new(),
         };
         let mut work = Work::new(self, owner, progress, Some(&expected));
         let mut result = Ok(OpOutcome::Done);
@@ -578,7 +581,7 @@ impl<'a> Work<'a> {
         let (created, failed) = (&mut self.created, &mut self.failed);
         let done = self
             .shell
-            .copy_here(op, &here, self.progress, created, failed)?;
+            .copy_here(op, &here, self.owner, self.progress, created, failed)?;
         for (item, target) in done {
             out.push(item.source.clone());
             if is_move {
@@ -594,6 +597,9 @@ impl<'a> Work<'a> {
             match undo {
                 Some(Undo::Remove(made)) => self.created.extend(made),
                 Some(Undo::PutBack(moved)) => self.moved.extend(moved),
+                // A replacing copy on disk: what it made is known; the originals it
+                // recycled are the bin's to restore (`lost` already says so).
+                Some(undo @ Undo::Then(_)) => self.created.extend(undo.created().iter().cloned()),
                 None => self.lost = true,
             }
             match result {

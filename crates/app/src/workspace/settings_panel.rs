@@ -167,6 +167,10 @@ pub(crate) struct SettingsPanel {
     report_scrollbar: ScrollbarDrag,
     /// Accent hex input (`#RRGGBB`).
     accent_input: Entity<TextInput>,
+    /// The drive whose color is being edited (plugin patch arke-drive-colors), by key.
+    drive_edit: Option<String>,
+    /// That drive's hex input (`#RRGGBB`).
+    drive_input: Entity<TextInput>,
     /// Expanded cards.
     expanded: HashSet<&'static str>,
     /// Background image path input.
@@ -788,6 +792,8 @@ impl SettingsPanel {
             input
         });
         subscriptions.push(cx.subscribe_in(&accent_input, window, Self::on_accent_input));
+        let drive_input = cx.new(|cx| TextInput::new("#RRGGBB", cx).key_stop());
+        subscriptions.push(cx.subscribe_in(&drive_input, window, Self::on_drive_input));
         let image_input = cx.new(|cx| {
             let mut input =
                 TextInput::new(t!("settings.background_path").to_string(), cx).key_stop();
@@ -905,6 +911,8 @@ impl SettingsPanel {
             report_scroll: ScrollHandle::new(),
             report_scrollbar: ScrollbarDrag::default(),
             accent_input,
+            drive_edit: None,
+            drive_input,
             // Everything starts collapsed to keep the page short, but a color of the user's own
             // shows its hue strip and code.
             expanded: if appearance::custom_accent(settings.accent) {

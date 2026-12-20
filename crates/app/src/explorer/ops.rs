@@ -670,6 +670,9 @@ pub(crate) struct JobEnv {
     verify: bool,
     /// The external copy program, when copies and moves go to it (setting).
     external_copy: Option<crate::external::Command>,
+    /// How name conflicts are settled without asking (setting, plugin patch
+    /// arke-conflict-default).
+    conflict_default: super::ConflictDefault,
 }
 
 /// Whether `op` would add, rename, move or delete a share itself (`\\server\share`) or put
@@ -815,6 +818,8 @@ impl JobEnv {
             serialize: false,
             verify: false,
             external_copy: None,
+            // A rename settles no name conflicts.
+            conflict_default: super::ConflictDefault::Ask,
         }
     }
 
@@ -913,8 +918,15 @@ impl JobEnv {
         progress: &Arc<OpProgress>,
         earlier: &[(super::conflicts::Conflict, super::conflicts::Choice)],
     ) -> Result<SettledOp, OpOutcome> {
-        super::conflicts::settle_with_user(op, &*self.fs, progress, &self.asks, earlier)?
-            .ok_or(OpOutcome::Done)
+        super::conflicts::settle_with_user(
+            op,
+            &*self.fs,
+            progress,
+            &self.asks,
+            earlier,
+            self.conflict_default,
+        )?
+        .ok_or(OpOutcome::Done)
     }
 
     fn run_job(&self, op: &FileOp, progress: &Arc<OpProgress>) -> JobOutcome {
@@ -981,10 +993,7 @@ impl JobEnv {
             Err(ShellError::Items { failed }) => lossy_rerun(&settled, failed).map(Box::new),
             _ => None,
         };
-        let created = match &undo {
-            Some(Undo::Remove(created)) => created.as_slice(),
-            _ => &[],
-        };
+        let created = undo.as_ref().map_or(&[][..], Undo::created);
         let names = landed(&settled, created);
         (result, undo, false, Some(names), lossy)
     }
@@ -1051,8 +1060,11 @@ impl JobEnv {
             && !remote
             && matches!(settled.op, FileOp::Copy { .. })
             && matches!(result, Ok(OpOutcome::Done))
-            && let Some(Undo::Remove(created)) = undo
-            && let Err(failed) = verify_copies(settled_copies(settled, created), progress)
+            && undo.as_ref().is_some_and(|undo| !undo.created().is_empty())
+            && let Err(failed) = verify_copies(
+                settled_copies(settled, undo.as_ref().unwrap().created()),
+                progress,
+            )
         {
             return Err(failed);
         }
@@ -1144,10 +1156,7 @@ impl JobEnv {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let drives = self.drives(&crate::op_queue::undo_paths(undo));
             // Items going back to another volume are copied there: measured like a copy.
-            let sources: Vec<PathBuf> = match undo {
-                Undo::PutBack(items) => items.iter().map(|i| PathBuf::from(&i.now)).collect(),
-                Undo::Remove(_) => Vec::new(),
-            };
+            let sources = undo_sources(undo);
             let claim = crate::op_queue::Claim::of_undo(undo, drives);
             let _turn = match self.turn(claim, &sources, progress) {
                 Ok(turn) => turn,
@@ -1286,7 +1295,7 @@ fn move_virtual_drop(
                 .map(|item| PathBuf::from(item.now))
                 .collect(),
         ),
-        removed @ Undo::Remove(_) => removed,
+        other => other,
     });
     match (result, extracted.failed) {
         (Ok(OpOutcome::Done), Some(failed)) => Err(failed.into()),
@@ -1595,6 +1604,30 @@ fn renames_undone(undo: &Undo) -> Vec<(PathBuf, PathBuf)> {
         .collect()
 }
 
+/// Plugin patch arke-conflict-default: the names `undo` puts back (the last step's, for a
+/// replacing copy whose original comes back from the Recycle Bin), for selection after undo.
+fn put_back_names(undo: &Undo) -> Vec<Arc<str>> {
+    match undo {
+        Undo::PutBack(items) => items.iter().map(|i| Arc::from(i.name.as_str())).collect(),
+        Undo::Remove(_) => Vec::new(),
+        Undo::Then(steps) => steps
+            .iter()
+            .rev()
+            .map(put_back_names)
+            .find(|names| !names.is_empty())
+            .unwrap_or_default(),
+    }
+}
+
+/// Where the items `undo` moves are now, for measuring what goes back across volumes.
+fn undo_sources(undo: &Undo) -> Vec<PathBuf> {
+    match undo {
+        Undo::PutBack(items) => items.iter().map(|i| PathBuf::from(&i.now)).collect(),
+        Undo::Remove(_) => Vec::new(),
+        Undo::Then(steps) => steps.iter().flat_map(undo_sources).collect(),
+    }
+}
+
 /// Of `renames`, what an undo that ended with `result` renamed back: all but the ones that failed.
 /// Cancelled, or failed as a whole, it doesn't say.
 fn renamed_back(
@@ -1803,6 +1836,7 @@ impl Explorer {
             external_copy: transfer
                 .then(|| external_copy(&settings.external_copy))
                 .flatten(),
+            conflict_default: settings.conflict_default,
         }
     }
 
@@ -3378,10 +3412,7 @@ impl Explorer {
             cx.notify();
             return;
         };
-        let select: Vec<Arc<str>> = match &entry.undo {
-            Undo::PutBack(items) => items.iter().map(|i| Arc::from(i.name.as_str())).collect(),
-            Undo::Remove(_) => Vec::new(),
-        };
+        let select: Vec<Arc<str>> = put_back_names(&entry.undo);
         let follow = OpFollowUp {
             dest: entry.undo.target_dir().map(Path::to_path_buf),
             select,
@@ -4136,6 +4167,7 @@ fn undone_in(undo: &Undo) -> Vec<PathBuf> {
             .flatten()
             .collect(),
         Undo::Remove(paths) => paths.iter().filter_map(|p| parent(p)).collect(),
+        Undo::Then(steps) => steps.iter().flat_map(undone_in).collect(),
     };
     folders.into_iter().collect()
 }
@@ -4148,6 +4180,9 @@ fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
             .first()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned()),
+        Undo::Then(steps) => steps
+            .iter()
+            .find_map(|step| undo_subject(step).map(|(n, _)| n)),
     }?;
     Some((first, undo.len()))
 }

@@ -1457,6 +1457,72 @@ impl RemoteShell {
         }
     }
 
+    /// A local file the user chose to replace goes to the Recycle Bin before the new
+    /// one takes its place, so a mistaken replace can be taken back. `Err` when it
+    /// couldn't be recycled (in use, no bin there): the caller must not write over it.
+    pub(super) fn recycle_local_original(
+        &self,
+        target: &Path,
+        owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> Result<(), ItemFailure> {
+        use std::sync::atomic::Ordering;
+        let text = target.to_string_lossy();
+        if text.starts_with(r"\\") && !text.starts_with(r"\\?\") {
+            return Err(ItemFailure::new(
+                target.to_path_buf(),
+                arke_core::failure::FailReason::NoRecycleBin,
+                String::new(),
+            ));
+        }
+        // The recycle is not part of this operation's counting, and a file too big
+        // for the bin fails here rather than being asked about as a permanent delete.
+        let ask_bin = progress.ask_bin.lock().take();
+        let done = progress.done.load(Ordering::Relaxed);
+        let work = progress.work();
+        let bytes = progress.bytes.load(Ordering::Relaxed);
+        let delete = FileOp::Delete {
+            paths: vec![target.to_path_buf()],
+            recycle: true,
+        };
+        let (result, _) = self.inner.file_op_tracked(&delete, owner, progress);
+        *progress.ask_bin.lock() = ask_bin;
+        progress.done.store(done, Ordering::Relaxed);
+        progress.set_work(work);
+        progress.bytes.store(bytes, Ordering::Relaxed);
+        match result {
+            Ok(OpOutcome::Done) if std::fs::symlink_metadata(target).is_err() => Ok(()),
+            Ok(OpOutcome::Done) => Err(ItemFailure::new(
+                target.to_path_buf(),
+                arke_core::failure::FailReason::NoRecycleBin,
+                String::new(),
+            )),
+            Ok(OpOutcome::Cancelled) => Err(ItemFailure::new(
+                target.to_path_buf(),
+                arke_core::failure::FailReason::Other,
+                "cancelled".to_string(),
+            )),
+            Err(ShellError::Items { failed }) => Err(failed.into_iter().next().map_or_else(
+                || {
+                    ItemFailure::new(
+                        target.to_path_buf(),
+                        arke_core::failure::FailReason::Other,
+                        String::new(),
+                    )
+                },
+                |mut failure| {
+                    failure.path = target.to_path_buf();
+                    failure
+                },
+            )),
+            Err(error) => Err(ItemFailure::new(
+                target.to_path_buf(),
+                arke_core::failure::FailReason::Other,
+                error.to_string(),
+            )),
+        }
+    }
+
     /// A settled copy or move between any mix of local and remote locations: each item lands
     /// where it was settled (`explorer/conflicts.rs`), and one whose target is taken by
     /// anything but a file the user chose to replace, still as they saw it, is refused and
@@ -1589,8 +1655,16 @@ impl RemoteShell {
                     }
                 }
                 (Some(from), None, Some(entry)) => {
-                    // A file here is replaced once the new one is complete (`download_file`). One
-                    // moved off a device goes there only once its copy here is whole.
+                    // The file here goes to the Recycle Bin first; if it can't, this
+                    // item fails instead of writing over it.
+                    if replacing
+                        && found.is_some()
+                        && let Err(failure) = self.recycle_local_original(&target, owner, progress)
+                    {
+                        failed.push(failure);
+                        continue;
+                    }
+                    // One moved off a device goes there only once its copy here is whole.
                     let whole = if is_move && from.scheme.is_mtp() {
                         download_whole(remotes, &from, &entry, &target, &sink)?
                     } else {

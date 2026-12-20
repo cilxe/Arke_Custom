@@ -29,8 +29,8 @@ use super::super::cloud::States;
 use super::super::details::{link_arrow, with_link_badge};
 use super::super::ops::CutMarks;
 use super::cells::{
-    entry_icon, folder_with_pictures, is_system_icon_image, known_folder_icon, known_glyph,
-    lists_shares, own_visual, with_app_badge,
+    entry_icon, folder_icon_tinted, folder_with_pictures, is_system_icon_image, known_folder_icon,
+    known_glyph, lists_shares, own_visual, with_app_badge,
 };
 use super::name_text::NameText;
 use crate::assets::Icon;
@@ -140,6 +140,9 @@ pub(in crate::explorer) struct Decoration {
     hidden: bool,
     cut: bool,
     tip: Option<SharedString>,
+    /// The drive hue a plain folder icon is drawn in (plugin patch arke-drive-colors,
+    /// the fuller mode only); `None` for the amber folder.
+    drive_hue: Option<f32>,
 }
 
 impl Explorer {
@@ -303,7 +306,23 @@ impl Explorer {
             hidden: entry.dimmed(),
             cut: marks.cut.get(k).copied().unwrap_or(false),
             tip: cut_off.then(|| whole_name(entry)),
+            drive_hue: self.drive_hue_of(entry),
         }
+    }
+    /// The hue a folder among the items shown is drawn in, in the fuller drive-colors
+    /// mode: the drive of the folder shown, or of the hit itself where a search of the
+    /// whole PC names it by its whole path.
+    fn drive_hue_of(&self, entry: &Entry) -> Option<f32> {
+        if !self.display.drive_colors.folders() || !entry.is_dir_like() {
+            return None;
+        }
+        let custom = &self.display.drive_color_custom;
+        crate::drive_colors::resolve(Path::new(&*entry.name), custom)
+            .or_else(|| {
+                self.current_path()
+                    .and_then(|path| crate::drive_colors::resolve(path, custom))
+            })
+            .map(|tint| tint.hue)
     }
 }
 
@@ -456,8 +475,14 @@ impl Decoration {
             ItemIcon::Pictures(pictures) => folder_with_pictures(Arc::clone(pictures), icon),
             ItemIcon::Known(kind) => known_visual(entry, *kind, icon),
             ItemIcon::Own(own) => own_visual(Arc::clone(own), image, icon, scale),
-            ItemIcon::Target(target) => entry_icon(target, icon),
-            ItemIcon::Type => entry_icon(entry, icon),
+            ItemIcon::Target(target) => match self.drive_hue {
+                Some(hue) if target.is_dir_like() => folder_icon_tinted(icon, hue),
+                _ => entry_icon(target, icon),
+            },
+            ItemIcon::Type => match self.drive_hue {
+                Some(hue) => folder_icon_tinted(icon, hue),
+                None => entry_icon(entry, icon),
+            },
         };
         let visual = if arrow {
             with_link_badge(visual, icon)

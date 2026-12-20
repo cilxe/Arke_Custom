@@ -1,47 +1,60 @@
-<p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Arke logo"></p>
+<p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Arke_Custom logo"></p>
 
-<h1 align="center">Arke</h1>
+<h1 align="center">Arke_Custom</h1>
 
 <p align="center"><b>A file explorer for Windows that never freezes.</b><br>
 GPU-rendered, written in Rust, one small exe.</p>
 
 <p align="center">
-  <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Latest release"></a>
-  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
+  <a href="https://github.com/cilxe/Arke_Custom/stargazers"><img src="https://img.shields.io/github/stars/cilxe/Arke_Custom?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
   <a href="#linux-preview"><img src="https://img.shields.io/badge/Linux-beta-c2410c" alt="Linux beta"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
 </p>
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/358399"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust&theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust" width="250" height="55" alt="Trendshift: #1 Rust repository of the day"></picture></a>
-  <a href="https://upstar.dev/r/Koimsurai/Arke"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/Koimsurai/Arke/award/windows-dark.svg"><img src="https://upstar.dev/badge/Koimsurai/Arke/award/windows.svg" width="250" height="55" alt="Upstar, Windows: #1 riser of the week"></picture></a>
-</p>
+<h2 align="center">✨ Arke_Custom — What's new vs. upstream （自定义版新增功能）</h2>
+
+> [!IMPORTANT]
+> **Arke_Custom** is a custom build of the official [Arke](https://github.com/Koimsurai/Arke)
+> (based on upstream **v0.14.1**), adding two features:
+>
+> 1. **Name-conflict handling** — Settings › File operations › Copy and move › *On name conflict*:
+>    **Ask every time / Replace all / Keep both / Skip**, saved persistently, so pasting same-name
+>    files no longer asks every time. When a file is replaced, the original is **moved to the
+>    Recycle Bin first** and the new file placed only after that succeeds; if recycling fails
+>    (file in use, network share, too large, no permission) the item fails with a report instead of
+>    silently overwriting, and **Ctrl+Z restores the original**.
+> 2. **Drive colors** — every drive gets a stable automatic color, **customizable per drive**
+>    (preset palette or `#RRGGBB`, with reset). Tabs, sidebar drive-row backgrounds and home drive
+>    cards are tinted by drive color, the active tab stands out, and folder icons can be tinted too.
+>    Settings › Appearance › Colors › *Drive colors*: **Off / Tabs / Tabs and folders**.
+>
+> Everything else is upstream Arke.
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp">
-  <img src=".github/assets/hero.webp" alt="Arke showing a folder with the preview pane and its context menu">
+  <img src=".github/assets/hero.webp" alt="Arke_Custom showing a folder with the preview pane and its context menu">
 </picture>
 
 <div align="center">
 
-### Download
+### Download Arke_Custom
 
-| | x64 | ARM64 |
-| --- | --- | --- |
-| **Installer** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
-| **Portable** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
+**Arke_Custom builds are published on this repository's
+[Releases](https://github.com/cilxe/Arke_Custom/releases) page** (installer `arke-setup.exe` and
+portable `arke.exe` when a build is posted). If no build is listed yet, build from source — see
+[Building from source](#building-from-source). The downloads on the upstream
+[Koimsurai/Arke](https://github.com/Koimsurai/Arke/releases) page are the **official Arke**, without
+the two custom features above.
 
-Not sure which one? Most PCs are x64.
-
-[All releases](https://github.com/Koimsurai/Arke/releases) · [Scoop](#install) · [Linux preview](#linux-preview)
+[Arke_Custom releases](https://github.com/cilxe/Arke_Custom/releases) · [Linux preview](#linux-preview)
 
 </div>
 
 > [!IMPORTANT]
-> Arke is published only here on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), with a mirror on [SourceForge](https://sourceforge.net/projects/arke/). Other download sites aren't run by me, and their files don't match the official releases; `arke-explorer.com` and `github.com/arke-file-explorer` [serve malware](https://github.com/Koimsurai/Arke/issues/1034). Every release lists SHA-256 checksums to check against, and Arke never asks for administrator rights when it first starts.
+> The official Arke is published only on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), with a mirror on [SourceForge](https://sourceforge.net/projects/arke/). Other download sites aren't run by me, and their files don't match the official releases; `arke-explorer.com` and `github.com/arke-file-explorer` [serve malware](https://github.com/Koimsurai/Arke/issues/1034). Every release lists SHA-256 checksums to check against, and Arke_Custom never asks for administrator rights when it first starts. **Arke_Custom (this custom build) is published only in this repository, [cilxe/Arke_Custom](https://github.com/cilxe/Arke_Custom).**
 
 <table align="center">
   <tr>
@@ -52,22 +65,22 @@ Not sure which one? Most PCs are x64.
   </tr>
 </table>
 
-## Why Arke
+## Why Arke_Custom
 
 - **It stays responsive.** Listing, sorting, thumbnails, search and file operations all run off the UI
   thread. An offline network share or a folder with 100,000 files doesn't stop you from scrolling,
   typing or switching tabs.
 - **It's quick with files too.** Copies run several files at once, and a whole folder goes to the
   Recycle Bin in one step, however many files it holds.
-- **It finds anything, instantly.** Arke keeps a file name index of your local drives, current the
+- **It finds anything, instantly.** Arke_Custom keeps a file name index of your local drives, current the
   moment you open it.
 - **It's built for many folders at once.** Tabs in a vertical sidebar, workspaces, and two panes that
   browse in sync or compare their contents.
 - **It's safe with your system.** Nothing in Windows changes unless you ask for it ([what can change,
   and how it is undone](docs/system-changes.md)). Shell extensions from other programs run in a
-  separate process, so a buggy one can't take Arke down.
+  separate process, so a buggy one can't take Arke_Custom down.
 
-If Arke is useful to you, a ⭐ on GitHub helps other people find it.
+If Arke_Custom is useful to you, a ⭐ on GitHub helps other people find it.
 
 ## Features
 
@@ -81,7 +94,7 @@ If Arke is useful to you, a ⭐ on GitHub helps other people find it.
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Quick Look showing a Markdown file"></picture><br><b>Quick Look</b><br>Space previews images, camera raw files, PDF, Office, Markdown, code, archives, videos and audio.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke's context menu"></picture><br><b>A fast context menu</b><br>Arke's own, with the full Windows menu one click away.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke_Custom's context menu"></picture><br><b>A fast context menu</b><br>Arke_Custom's own, with the full Windows menu one click away.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Theme and accent color settings, light and dark"></picture><br><b>Your colors</b><br>Light, dark and dark gray themes, accent colors, and a background tint or image.</td>
   </tr>
 </table>
@@ -103,16 +116,16 @@ If Arke is useful to you, a ⭐ on GitHub helps other people find it.
 
 ## Performance
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke on a folder of 100,000 files: scrolling, reversing the sort and opening search while it lists them, then reporting an offline server while browsing goes on (real time)"></p>
+<p align="center"><img src=".github/assets/responsive.gif" alt="Arke_Custom on a folder of 100,000 files: scrolling, reversing the sort and opening search while it lists them, then reporting an offline server while browsing goes on (real time)"></p>
 
 Side by side on the same PC and the same files, each timed from the key press (the timers show real
 seconds):
 
-<p align="center"><img src=".github/assets/copy-compare.gif" alt="Copying a folder of 20,011 files (154 MB) into another folder: Arke in 22.2 s, File Explorer in 208.1 s (8× speed; the timers show real seconds)"><br><sub>Copying 20,011 files (154 MB) into another folder · 8× speed</sub></p>
+<p align="center"><img src=".github/assets/copy-compare.gif" alt="Copying a folder of 20,011 files (154 MB) into another folder: Arke_Custom in 22.2 s, File Explorer in 208.1 s (8× speed; the timers show real seconds)"><br><sub>Copying 20,011 files (154 MB) into another folder · 8× speed</sub></p>
 
-<p align="center"><img src=".github/assets/delete-compare.gif" alt="Sending a folder of 20,011 files to the Recycle Bin: Arke in 0.2 s, File Explorer in 22.0 s (2× speed; the timers show real seconds)"><br><sub>Sending that folder to the Recycle Bin · 2× speed</sub></p>
+<p align="center"><img src=".github/assets/delete-compare.gif" alt="Sending a folder of 20,011 files to the Recycle Bin: Arke_Custom in 0.2 s, File Explorer in 22.0 s (2× speed; the timers show real seconds)"><br><sub>Sending that folder to the Recycle Bin · 2× speed</sub></p>
 
-<p align="center"><img src=".github/assets/search-compare.gif" alt="Searching all of C: for mintty.exe, outside the folders Windows Search indexes: Arke finds it in 3.4 s, File Explorer has no result after 90 s (6× speed; the timers show real seconds)"><br><sub>Finding one file anywhere on C: · 6× speed</sub></p>
+<p align="center"><img src=".github/assets/search-compare.gif" alt="Searching all of C: for mintty.exe, outside the folders Windows Search indexes: Arke_Custom finds it in 3.4 s, File Explorer has no result after 90 s (6× speed; the timers show real seconds)"><br><sub>Finding one file anywhere on C: · 6× speed</sub></p>
 
 | | Arke 0.14 | For comparison |
 | --- | --- | --- |
@@ -138,26 +151,25 @@ for SMB compression, which helps text most; already compressed files gain less.<
 
 ## Install
 
-Both downloads are the same Arke, with the same features and updates:
+Both downloads are the same Arke_Custom, with the same features and updates:
 
-- **Installer**: adds Arke to the Start menu and to Settings › Apps, for your account without
+- **Installer**: adds Arke_Custom to the Start menu and to Settings › Apps, for your account without
   administrator approval, or for all users.
 - **Portable**: a single exe that runs from any folder. Settings › About and updates › **Remove Arke
   from this PC** removes it.
 
-With [Scoop](https://scoop.sh), which then keeps it up to date:
+The **official Arke** (without the custom features) can be installed with [Scoop](https://scoop.sh), which then keeps it up to date:
 
 ```bash
 scoop bucket add arke https://github.com/Koimsurai/scoop-bucket
 scoop install arke/arke
 ```
 
-Arke checks GitHub for a new version about once an hour and installs only files signed with its own
-key. The exes aren't code-signed for Windows, so SmartScreen may ask for confirmation the first time.
+Arke_Custom's built-in updater still points at the **official** Arke releases — updating through it would replace this custom build with the official one, so keep automatic updates off and get new custom builds from this repository. The official Arke checks GitHub for a new version about once an hour and installs only files signed with its own key. The exes aren't code-signed for Windows, so SmartScreen may ask for confirmation the first time.
 
 ### Linux preview
 
-Arke runs on Linux too, as a preview that comes with the release candidates for now: X11 and Wayland,
+The official Arke runs on Linux too, as a preview that comes with the release candidates for now: X11 and Wayland,
 x86_64 and ARM64. This installs it in your home folder, without root:
 
 ```bash
@@ -180,9 +192,9 @@ network); using it, including inside a company, carries none.
 <summary><b>What does it change on my system, and how do I remove it?</b></summary>
 
 Nothing unless you ask. The installer, the optional search service and the optional "Open folders in
-Arke" setting write to the registry, and each is undone when you remove it or turn it off.
-[What Arke changes on your system](docs/system-changes.md) lists every key and file. Settings › About
-and updates › **Remove Arke from this PC** removes it all.
+Arke_Custom" setting write to the registry, and each is undone when you remove it or turn it off.
+[What Arke_Custom changes on your system](docs/system-changes.md) lists every key and file. Settings › About
+and updates › **Remove Arke_Custom from this PC** removes it all.
 
 </details>
 
@@ -191,56 +203,56 @@ and updates › **Remove Arke from this PC** removes it all.
 
 The exes aren't code-signed, and a new unsigned exe has no reputation with SmartScreen. Each release
 comes with SHA-256 checksums and a VirusTotal scan, `gh attestation verify arke-<version>.exe -R
-Koimsurai/Arke` confirms that an exe was built by this repository's release workflow, and you can
+Koimsurai/Arke` confirms that an exe was built by the upstream repository's release workflow, and you can
 build it from source yourself.
 
 Some antivirus software blocks each new version until you allow it. If it stops the new version after
-an update, Arke puts the version you had back and says so; allow `arke.exe` and update again.
+an update, Arke_Custom puts the version you had back and says so; allow `arke.exe` and update again.
 
 </details>
 
 <details>
 <summary><b>Will there be a Linux or macOS version?</b></summary>
 
-Linux is in [preview](#linux-preview). macOS comes later: a first round of research shows Arke can run
+Linux is in [preview](#linux-preview). macOS comes later: a first round of research shows Arke_Custom can run
 there, but there is no date yet ([where it stands](https://github.com/Koimsurai/Arke/discussions/1314)).
 
 </details>
 
-## What Arke won't do
+## What Arke_Custom won't do
 
 These come up often and are settled; [the reasons and what to use instead](docs/what-arke-wont-do.md).
 
-- **Plugins that run inside Arke.** Other programs work with it through the
+- **Plugins that run inside Arke_Custom.** Other programs work with it through the
   [integration API](docs/integration.md).
 - **Put code into other programs by default.** Replacing their Open and Save dialogs would need it;
   [where that stands](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Run as administrator on its own.** Only the operation that needs it asks.
 - **Special support for a single program.**
-- **Windows' own context menu** in place of Arke's. Other programs' items are in Arke's menu too, all in
+- **Windows' own context menu** in place of Arke_Custom's. Other programs' items are in Arke_Custom's menu too, all in
   the first level if you like.
 - **Network access you didn't ask for**, or telemetry.
-- **A web browser** inside Arke.
-- **A setting for every preference**, or **anything that makes Arke slower**.
+- **A web browser** inside Arke_Custom.
+- **A setting for every preference**, or **anything that makes Arke_Custom slower**.
 - **Pull requests**, until around 1.0.
 
 ## Feedback
 
 **Settings › About and updates › Report a problem** fills in an issue with your versions, the main
 settings and the latest log lines, with your account, computer, server and file names taken out. On
-Windows it also says how Arke is installed (folder names hidden) and its memory use, the antivirus
+Windows it also says how Arke_Custom is installed (folder names hidden) and its memory use, the antivirus
 products Windows Security lists and whether they are on, the antivirus file system filters, and each
 drive's type, file system, Dev Drive, BitLocker lock and free space (labels hidden). You see the exact
-text before anything is sent. If Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on
+text before anything is sent. If Arke_Custom won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on
 Linux, `~/.local/state/arke/arke.log`). Ideas and wording corrections are welcome as
 [issues](https://github.com/Koimsurai/Arke/issues) too.
 
-## Supporting Arke
+## Supporting upstream Arke
 
-Arke is free and open source, with no paid version, and every feature is for everyone. If you'd like to
+Arke (and this custom build) is free and open source, with no paid version, and every feature is for everyone. If you'd like to
 say thanks, you can on [Ko-fi](https://ko-fi.com/koimsurai) or, with WeChat Pay or Alipay, on
 [爱发电 (Afdian)](https://afdian.com/a/koimsurai).
-The money goes only to the AI tools Arke is built with and to machines to test it on. It unlocks nothing,
+The money goes to the upstream author, for the AI tools Arke is built with and to machines to test it on. It unlocks nothing,
 and not supporting is completely fine.
 
 ## Building from source
@@ -255,23 +267,23 @@ cargo nextest run --workspace  # tests
 [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions and the release process,
 [docs/architecture.md](docs/architecture.md) how the code is laid out.
 
-## Code signing policy
+## Code signing policy (upstream)
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
 [SignPath Foundation](https://signpath.org/). Committers, reviewers and approvers:
-[Koimsurai](https://github.com/Koimsurai). Only exes built by this repository's release workflow on
+[Koimsurai](https://github.com/Koimsurai). Only exes built by the upstream repository's release workflow on
 GitHub Actions from a tagged commit are signed, and each release is approved by hand before it is
 signed.
 
 ## Privacy
 
-Arke doesn't collect or send any data about you or your files. It goes online only to check GitHub for
+Arke_Custom doesn't collect or send any data about you or your files. It goes online only to check GitHub for
 a new version (can be turned off), to download one, and to reach the network locations you open
 yourself ([details](docs/system-changes.md#network-access)).
 
 ## Acknowledgements
 
-Arke is built on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the UI framework
+Arke_Custom is built on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the UI framework
 of the Zed editor. The search syntax follows [Everything](https://www.voidtools.com/), the look owes a
 lot to the [Files](https://files.community/) app, and the tab sidebar is a nod to the Arc browser.
 Thanks to the [LINUX DO](https://linux.do) community.

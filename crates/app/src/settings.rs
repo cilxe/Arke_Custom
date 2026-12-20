@@ -1112,6 +1112,13 @@ pub(crate) struct Settings {
     pub(crate) layout_tip_seen: bool,
     pub(crate) accent: Accent,
     pub(crate) tint: Tint,
+    /// A color per drive on the tabs (and, in the fuller mode, folder icons and the
+    /// sidebar's drive rows): `drive_colors.rs`, plugin patch arke-drive-colors. Files
+    /// from before it have no such key and load as Tabs.
+    pub(crate) drive_colors: crate::drive_colors::DriveColors,
+    /// The user's own drive colors by letter or server name (`drive_colors.rs`); a drive
+    /// with no entry keeps its automatic color.
+    pub(crate) drive_color_custom: crate::drive_colors::Custom,
     /// Stored as `mica` plus `backdrop: "acrylic"` for Acrylic, see [`downgrade_material`].
     pub(crate) material: Material,
     /// UI font name; empty means default.
@@ -1178,6 +1185,11 @@ pub(crate) struct Settings {
     /// drive, a copy to another) or always a copy, as in Total Commander and Double Commander
     /// (`explorer/drop_policy.rs`). No row in Settings yet; the setup guide's preset sets it.
     pub(crate) drag_default: crate::explorer::drop_policy::DragDefault,
+    /// What a copy or move does when a name is already taken in the destination: ask every
+    /// time (the default), or settle it as Replace / Keep both / Skip wherever that choice is
+    /// allowed (`explorer/conflict_default.rs`, plugin patch arke-conflict-default). Files from
+    /// before it have no such key and load as Ask.
+    pub(crate) conflict_default: crate::explorer::ConflictDefault,
     /// Ask before moving to the Recycle Bin. Permanent deletes are always confirmed by Windows.
     pub(crate) confirm_recycle: bool,
     /// Ask when a rename changes the extension.
@@ -1422,6 +1434,8 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             accent: Accent::default(),
             tint: Tint::default(),
+            drive_colors: crate::drive_colors::DriveColors::default(),
+            drive_color_custom: crate::drive_colors::Custom::new(),
             material: Material::default(),
             dark_shade: DarkShade::default(),
             sidebar_collapsed: false,
@@ -1464,6 +1478,7 @@ impl Default for Settings {
             fast_copy: true,
             language: Language::default(),
             drag_default: crate::explorer::drop_policy::DragDefault::Explorer,
+            conflict_default: crate::explorer::ConflictDefault::Ask,
             confirm_recycle: false,
             warn_extension_change: true,
             queue_same_drive: true,
@@ -3890,6 +3905,44 @@ mod tests {
             crate::explorer::drop_policy::DragDefault::Explorer
         );
         assert_eq!(later.density, Density::Compact);
+        // Name conflicts (plugin patch arke-conflict-default): a file from before the setting
+        // has no such key and asks every time; a chosen value is read back, and a later
+        // version's value falls back to asking.
+        assert_eq!(
+            later.conflict_default,
+            crate::explorer::ConflictDefault::Ask
+        );
+        std::fs::write(&path, br#"{"conflict_default":"replace"}"#).unwrap();
+        assert_eq!(
+            load(&path).unwrap().conflict_default,
+            crate::explorer::ConflictDefault::Replace
+        );
+        std::fs::write(&path, br#"{"conflict_default":"newer_wins"}"#).unwrap();
+        assert_eq!(
+            load(&path).unwrap().conflict_default,
+            crate::explorer::ConflictDefault::Ask
+        );
+        // Drive colors (plugin patch arke-drive-colors): no key loads as Tabs, a chosen
+        // value is read back, and a later version's value falls back to Tabs.
+        assert_eq!(later.drive_colors, crate::drive_colors::DriveColors::Tabs);
+        std::fs::write(&path, br#"{"drive_colors":"tabs_and_folders"}"#).unwrap();
+        assert_eq!(
+            load(&path).unwrap().drive_colors,
+            crate::drive_colors::DriveColors::TabsAndFolders
+        );
+        std::fs::write(&path, br#"{"drive_colors":"rainbow"}"#).unwrap();
+        assert_eq!(
+            load(&path).unwrap().drive_colors,
+            crate::drive_colors::DriveColors::Tabs
+        );
+        std::fs::write(
+            &path,
+            br##"{"drive_color_custom":{"D":"#00FF00","nas":"#123456"}}"##,
+        )
+        .unwrap();
+        let custom = load(&path).unwrap().drive_color_custom;
+        assert_eq!(custom.get("D").map(String::as_str), Some("#00FF00"));
+        assert_eq!(custom.get("nas").map(String::as_str), Some("#123456"));
         // A corrupt file does not panic.
         std::fs::write(&path, b"{not json").unwrap();
         assert_eq!(load(&path), None);

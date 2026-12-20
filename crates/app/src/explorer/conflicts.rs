@@ -30,6 +30,7 @@ use arke_core::path::{is_within, key as path_key};
 use arke_core::{Entry, EntryKind};
 
 use super::AppEvent;
+use super::conflict_default::ConflictDefault;
 use crate::shell::{FileOp, Landing, OpOutcome, OpProgress, Placed, Seen, SettledOp};
 
 /// What the user chose for one conflicting item.
@@ -551,6 +552,8 @@ pub(crate) type Answers = Vec<(Conflict, Choice)>;
 /// The choices for `conflicts` when every one of them was answered before, exactly as it is now
 /// (same item, same place, both sides as they were): a job run again as administrator settles
 /// them as the user said instead of asking again (#586). `None` when any is new or has changed.
+/// [`settle_with_user`] looks each conflict up the same way, for the ones its policy leaves.
+#[cfg(test)]
 fn answered_before(conflicts: &[Conflict], earlier: &[(Conflict, Choice)]) -> Option<Vec<Choice>> {
     conflicts
         .iter()
@@ -569,14 +572,22 @@ const ANSWER_POLL: Duration = Duration::from_millis(50);
 /// Settles the name conflicts of `op` (a copy or move) before it runs, on the job's own thread:
 /// reads the destination (the job's progress says it is checking), and when names are taken,
 /// asks the user through `ask` and waits for the answer, unless `earlier` already holds the
-/// answer to each of them ([`answered_before`]). `Err` when the user or the job's Cancel stopped
+/// answer to each of them. `Err` when the user or the job's Cancel stopped
 /// it; `Ok(None)` when nothing is left to do. Background thread.
+///
+/// Plugin patch arke-conflict-default: `policy` (the `conflict_default` setting) settles first
+/// every conflict it may ([`ConflictDefault::preset`]); with the default
+/// [`ConflictDefault::Ask`] it settles none and the dialog asks about all of them, as stock
+/// Arke does. Conflicts the policy may not settle — Replace for a file against a folder or a
+/// link, say — are still asked about, in a dialog listing only those; cancelling it cancels
+/// the whole operation, so nothing the policy settled runs either.
 pub(crate) fn settle_with_user(
     op: &FileOp,
     fs: &dyn Fs,
     progress: &Arc<OpProgress>,
     ask: &flume::Sender<AppEvent>,
     earlier: &[(Conflict, Choice)],
+    policy: ConflictDefault,
 ) -> Result<Option<SettledOp>, OpOutcome> {
     progress.checking.store(true, Ordering::Relaxed);
     let started = std::time::Instant::now();
@@ -591,18 +602,53 @@ pub(crate) fn settle_with_user(
     if scan.conflicts.is_empty() {
         return Ok(settle(&scan, &[]));
     }
-    if let Some(choices) = answered_before(&scan.conflicts, earlier) {
+    // What is settled without asking: the policy's choices, and for the rest what the user
+    // answered before about the very same conflict (a job run again as administrator, #586).
+    let mut choices = policy.preset(&scan.conflicts);
+    for (slot, conflict) in choices.iter_mut().zip(&scan.conflicts) {
+        if slot.is_none() {
+            *slot = earlier
+                .iter()
+                .find(|(before, _)| before == conflict)
+                .map(|(_, choice)| *choice);
+        }
+    }
+    let asked: Vec<usize> = choices
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, choice)| choice.is_none().then_some(ix))
+        .collect();
+    if asked.is_empty() {
+        let choices: Vec<Choice> = choices.into_iter().map(Option::unwrap).collect();
         return Ok(settle(&scan, &choices));
     }
+    // The dialog lists only what is still to ask; the answer comes back in that order and is
+    // put back into the full list. The scan it sees carries no nodes: the dialog reads only
+    // the operation, the conflicts and whether folders merge.
+    let question_scan = Arc::new(Scan {
+        op: scan.op.clone(),
+        nodes: Vec::new(),
+        conflicts: asked.iter().map(|&ix| scan.conflicts[ix].clone()).collect(),
+        merges: scan.merges,
+        taken: HashMap::new(),
+    });
     let (reply, answer) = flume::bounded(1);
     let question = AppEvent::ConflictAsk(Box::new(Ask {
-        scan: Arc::clone(&scan),
+        scan: question_scan,
         progress: Arc::clone(progress),
         reply,
     }));
-    let choices = ask_user(ask, question, &answer, progress)
+    let answers = ask_user(ask, question, &answer, progress)
         .flatten()
         .ok_or(OpOutcome::Cancelled)?;
+    for (&ix, answer) in asked.iter().zip(answers) {
+        choices[ix] = Some(answer);
+    }
+    // A short answer leaves the rest unanswered, which `settle` keeps as both.
+    let choices: Vec<Choice> = choices
+        .into_iter()
+        .map(|choice| choice.unwrap_or(Choice::KeepBoth))
+        .collect();
     Ok(settle(&scan, &choices))
 }
 
@@ -1067,6 +1113,116 @@ mod tests {
             answered_before(&[conflict(7), other], &earlier),
             None,
             "one is new"
+        );
+    }
+
+    /// Plugin patch arke-conflict-default: `/src` holds a file that meets a file of its name in
+    /// `/dst` (replaceable) and a file that meets a folder of its name (not replaceable).
+    fn policy_tree() -> Arc<FakeFs> {
+        let fs = FakeFs::new();
+        fs.insert_dir("/src", vec![file("a.txt", 5, 20), file("Report", 3, 10)]);
+        fs.insert_dir("/dst", vec![file("a.txt", 4, 10), dir("Report")]);
+        fs
+    }
+
+    fn settle_policy(
+        fs: &Arc<FakeFs>,
+        sources: &[&str],
+        policy: ConflictDefault,
+    ) -> (
+        Result<Option<SettledOp>, OpOutcome>,
+        flume::Receiver<AppEvent>,
+    ) {
+        let (ask, asked) = flume::unbounded();
+        let progress = Arc::new(OpProgress::default());
+        let result = settle_with_user(&copy(sources, "/dst"), &**fs, &progress, &ask, &[], policy);
+        (result, asked)
+    }
+
+    /// With Replace, Keep both or Skip chosen, a replaceable conflict is settled without the
+    /// dialog; Skip on everything leaves nothing to do.
+    #[test]
+    fn a_chosen_default_settles_without_asking() {
+        let fs = policy_tree();
+        let (result, asked) = settle_policy(&fs, &["/src/a.txt"], ConflictDefault::Replace);
+        assert!(asked.try_recv().is_err(), "no dialog for Replace");
+        assert_eq!(
+            result.unwrap().unwrap().items,
+            [placed("/src/a.txt", "/dst", Landing::Replaces)]
+        );
+        let (result, asked) = settle_policy(&fs, &["/src/a.txt"], ConflictDefault::KeepBoth);
+        assert!(asked.try_recv().is_err(), "no dialog for Keep both");
+        assert_eq!(
+            result.unwrap().unwrap().items,
+            [placed(
+                "/src/a.txt",
+                "/dst",
+                Landing::Renamed("a (2).txt".into())
+            )]
+        );
+        let (result, asked) = settle_policy(&fs, &["/src/a.txt"], ConflictDefault::Skip);
+        assert!(asked.try_recv().is_err(), "no dialog for Skip");
+        assert_eq!(result.unwrap(), None);
+    }
+
+    /// Replace still asks about what can't be replaced (a file against a folder), and the
+    /// dialog lists only that; the replaceable one is settled by the setting. Cancelling the
+    /// dialog cancels the whole operation.
+    #[test]
+    fn replace_still_asks_about_what_cant_be_replaced() {
+        let fs = policy_tree();
+        let run = |answer: Option<Vec<Choice>>| {
+            let (ask, asked) = flume::unbounded();
+            let progress = Arc::new(OpProgress::default());
+            let op = copy(&["/src/a.txt", "/src/Report"], "/dst");
+            let fs = Arc::clone(&fs);
+            let job = std::thread::spawn(move || {
+                settle_with_user(&op, &*fs, &progress, &ask, &[], ConflictDefault::Replace)
+            });
+            let AppEvent::ConflictAsk(question) = asked.recv().unwrap() else {
+                panic!("the dialog is asked");
+            };
+            assert_eq!(
+                rels(&question.scan),
+                ["Report"],
+                "only the unreplaceable item is asked about"
+            );
+            question.reply.send(answer).unwrap();
+            job.join().unwrap()
+        };
+        let settled = run(Some(vec![Choice::Skip])).unwrap().unwrap();
+        assert_eq!(
+            settled.items,
+            [placed("/src/a.txt", "/dst", Landing::Replaces)]
+        );
+        assert_eq!(run(None), Err(OpOutcome::Cancelled));
+    }
+
+    /// Ask, the default, asks about every conflict, as stock Arke does.
+    #[test]
+    fn ask_still_asks_about_every_conflict() {
+        let fs = policy_tree();
+        let (ask, asked) = flume::unbounded();
+        let progress = Arc::new(OpProgress::default());
+        let op = copy(&["/src/a.txt", "/src/Report"], "/dst");
+        let job = std::thread::spawn(move || {
+            settle_with_user(&op, &*fs, &progress, &ask, &[], ConflictDefault::Ask)
+        });
+        let AppEvent::ConflictAsk(question) = asked.recv().unwrap() else {
+            panic!("the dialog is asked");
+        };
+        assert_eq!(rels(&question.scan), ["a.txt", "Report"]);
+        question
+            .reply
+            .send(Some(vec![Choice::Replace, Choice::KeepBoth]))
+            .unwrap();
+        let settled = job.join().unwrap().unwrap().unwrap();
+        assert_eq!(
+            settled.items,
+            [
+                placed("/src/a.txt", "/dst", Landing::Replaces),
+                placed("/src/Report", "/dst", Landing::Renamed("Report (2)".into())),
+            ]
         );
     }
 }

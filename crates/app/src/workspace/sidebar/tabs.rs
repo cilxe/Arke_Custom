@@ -412,6 +412,53 @@ impl Sidebar {
         }
     }
 
+    /// The drive color of side `pane` of `tab` (plugin patch arke-drive-colors), or
+    /// `None` with drive colors off, under a page, or on a place with no drive or server.
+    fn tab_tint(
+        &self,
+        tab: &TabRow,
+        pane: usize,
+        cx: &gpui::App,
+    ) -> Option<crate::drive_colors::Tint> {
+        if tab.page.is_some() {
+            return None;
+        }
+        let settings = SettingsStore::try_global(cx)?;
+        let settings = &settings.read(cx).settings;
+        if !settings.drive_colors.tabs() {
+            return None;
+        }
+        tab.folders
+            .get(pane)
+            .and_then(|folder| folder.as_deref())
+            .and_then(|folder| crate::drive_colors::resolve(folder, &settings.drive_color_custom))
+    }
+
+    /// The drive color of a tab or one half of it: a wash behind the title and a bar at
+    /// the left edge, the active one stronger with an outline (arke-drive-colors).
+    fn drive_layers(tint: crate::drive_colors::Tint, active: bool) -> [AnyElement; 2] {
+        let mut edge = tint.base();
+        edge.a = if active { 0.85 } else { 0.55 };
+        [
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(theme::r_8())
+                .bg(tint.wash(active))
+                .when(active, |d| d.border_1().border_color(edge))
+                .into_any_element(),
+            div()
+                .absolute()
+                .left_0()
+                .top(theme::s_4())
+                .bottom(theme::s_4())
+                .w(px(3.))
+                .rounded(theme::r_4())
+                .bg(tint.base())
+                .into_any_element(),
+        ]
+    }
+
     /// Dual-pane tab: one row split in half, the active half tinted; clicking a half focuses that pane.
     fn tab_halves(
         &self,
@@ -427,8 +474,13 @@ impl Sidebar {
             .enumerate()
             .map(|(pane, title)| {
                 let icon = Self::tab_icon(tab, pane, icons.next().flatten());
+                let tint = self.tab_tint(tab, pane, cx);
                 div()
                     .id(("tab-half", ix * 2 + pane))
+                    .relative()
+                    .when_some(tint, |d, tint| {
+                        d.children(Self::drive_layers(tint, active_pane == Some(pane)))
+                    })
                     .flex_1()
                     .min_w_0()
                     .h(theme::h_ctl_sm())
@@ -505,6 +557,11 @@ impl Sidebar {
         };
         let active = ix == tabs.active;
         let split = tab.is_split();
+        // A split tab's halves carry their own drives (`tab_halves`); a single tab's row
+        // carries its folder's.
+        let tint = (!split)
+            .then(|| self.tab_tint(tab, tab.active_pane, cx))
+            .flatten();
         let group = SharedString::from(format!("tab-{ix}"));
         let close_button = self.tab_close_button(ix);
         let horizontal = Workspace::horizontal_tabs(cx);
@@ -557,6 +614,10 @@ impl Sidebar {
                 d.when(!glide.moving(), |d| d.child(here_layer()))
                     .child(glide.mark(here_look()))
                     .text_color(theme::text())
+            })
+            .when_some(tint, |d, tint| d.children(Self::drive_layers(tint, active)))
+            .when(active && tint.is_some(), |d| {
+                d.font_weight(gpui::FontWeight::SEMIBOLD)
             })
             // Asked for again in the background (middle click): fades out from the accent color.
             .when_some(tab.flash, |d, serial| {

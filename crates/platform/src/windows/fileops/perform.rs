@@ -12,7 +12,9 @@ use super::recycle::{ask_over, recycle_tracked};
 use super::{Com, HIDE_PROGRESS, WINDOWS_ASKS, run_on_sta};
 use crate::error::PlatformError;
 use crate::types::WindowRef;
-use crate::types::{FileOp, ItemFailure, Landing, OpOutcome, Placed, PutBack, SettledOp, Undo};
+use crate::types::{
+    FileOp, Found, ItemFailure, Landing, OpOutcome, Placed, PutBack, Seen, SettledOp, Undo,
+};
 use crate::windows::{fast_copy, fast_move, fast_recycle, purge, shell_notify};
 
 /// Runs a file operation. `silent` suppresses all dialogs, including the permanent
@@ -178,6 +180,27 @@ fn settled(
     owner: Option<WindowRef>,
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
+    // Plugin patch arke-conflict-default: a replace sends the original to the Recycle Bin
+    // first, so a mistaken replace can be undone from the bin; only then does the new file
+    // land, as a free name. An original that couldn't be recycled keeps its item out,
+    // reported, never written over.
+    if matches!(op.op, FileOp::Copy { .. } | FileOp::Move { .. })
+        && op.items.iter().any(|i| i.landing == Landing::Replaces)
+    {
+        let (op, restore, failed, cancelled) = recycle_replaced(op, owner, progress, false);
+        if cancelled {
+            return (
+                with_failures(Ok(OpOutcome::Cancelled), failed),
+                Undo::with_restore(None, restore),
+            );
+        }
+        // Nothing in `op` replaces anything any more, so this does not come back here.
+        let (result, undo) = settled(&op, owner, progress);
+        return (
+            with_failures(result, failed),
+            Undo::with_restore(undo, restore),
+        );
+    }
     match &op.op {
         // With fast copy off too when items come from WSL, which the engine can't copy (#594).
         FileOp::Copy { sources, dest } if fast_copy::takes(sources, fast_copy::enabled()) => {
@@ -189,6 +212,154 @@ fn settled(
         }
         FileOp::Move { .. } => move_tracked(op, owner, progress),
         other => tracked(other, owner, progress),
+    }
+}
+
+/// Plugin patch arke-conflict-default: sends every original a replace in `op` would write
+/// over to the Recycle Bin ([`SettledOp::recycle_first`]), as administrator when `elevate`
+/// (inside the elevated server, after UAC). Also returns how to put the originals back, the
+/// items left out because their original couldn't be recycled, and whether the job was
+/// cancelled meanwhile. The bin question for an original too big for its bin is not asked:
+/// that item is reported instead, so nothing is ever deleted for good to make room for a
+/// replace. A target on a network share has no Recycle Bin, so its item is reported too.
+fn recycle_replaced(
+    op: &SettledOp,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::types::OpProgress>,
+    elevate: bool,
+) -> (SettledOp, Vec<PutBack>, Vec<ItemFailure>, bool) {
+    use std::sync::atomic::Ordering;
+    let cancelled = std::cell::Cell::new(false);
+    let (op, restore, failed) = op.recycle_first(&mut |item, seen| {
+        if progress.cancel.load(Ordering::Relaxed) {
+            cancelled.set(true);
+            return Err(ItemFailure::new(
+                item.source.clone(),
+                arke_core::failure::FailReason::Other,
+                "cancelled".into(),
+            ));
+        }
+        recycle_original(item, seen, owner, progress, elevate).inspect_err(|_| {
+            if progress.cancel.load(Ordering::Relaxed) {
+                cancelled.set(true);
+            }
+        })
+    });
+    let failed = if cancelled.get() {
+        failed
+            .into_iter()
+            .filter(|f| f.detail != "cancelled")
+            .collect()
+    } else {
+        failed
+    };
+    (op, restore, failed, cancelled.get())
+}
+
+/// One original of [`recycle_replaced`]: checked to still be the file the user saw
+/// ([`Seen::is`]), then recycled. `Ok(None)` when it is already gone.
+fn recycle_original(
+    item: &Placed,
+    seen: &Seen,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::types::OpProgress>,
+    elevate: bool,
+) -> Result<Option<PutBack>, ItemFailure> {
+    use arke_core::failure::FailReason;
+    let fail = |reason: FailReason, detail: String| {
+        Err(ItemFailure::new(item.source.clone(), reason, detail))
+    };
+    let target = &seen.path;
+    let meta = match std::fs::symlink_metadata(arke_core::path::verbatim(target)) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return fail(arke_core::failure::from_io(&e), e.to_string()),
+    };
+    let found = Found {
+        is_dir: meta.is_dir(),
+        size: meta.len(),
+        modified: meta.modified().ok(),
+    };
+    if !seen.is(&found) {
+        // Changed or replaced since the scan: never sent to the bin, never written over.
+        return fail(FailReason::NameTaken, String::new());
+    }
+    if crate::windows::is_network_path(target) {
+        return fail(FailReason::NoRecycleBin, String::new());
+    }
+    if elevate {
+        // The elevated engine deletes without asking, so only what is known to fit its bin
+        // may go; anything else is reported, never deleted for good.
+        let stop = || progress.cancel.load(std::sync::atomic::Ordering::Relaxed);
+        match fast_recycle::Limits::default().take(target, Some(seen.size), &stop) {
+            fast_recycle::Fit::Bin(_) => {}
+            fast_recycle::Fit::TooBig => return fail(FailReason::TooBigForBin, String::new()),
+            fast_recycle::Fit::Unsure => return fail(FailReason::NoRecycleBin, String::new()),
+        }
+    }
+    // Recycling is not part of the copy's own count: the progress counters are put back.
+    use std::sync::atomic::Ordering;
+    let counted = (
+        progress.done.load(Ordering::Relaxed),
+        progress.work(),
+        progress.bytes.load(Ordering::Relaxed),
+    );
+    let ask_bin = progress.ask_bin.lock().take();
+    let (result, undo) = if elevate {
+        let delete = FileOp::Delete {
+            paths: vec![target.clone()],
+            recycle: true,
+        };
+        HIDE_PROGRESS.set(true);
+        let ran = perform_recorded(
+            &delete,
+            owner,
+            false,
+            Some(Arc::clone(progress)),
+            None,
+            true,
+        );
+        HIDE_PROGRESS.set(false);
+        (ran.0, ran.1.recorded())
+    } else {
+        recycle_tracked(std::slice::from_ref(target), owner, progress)
+    };
+    *progress.ask_bin.lock() = ask_bin;
+    progress.done.store(counted.0, Ordering::Relaxed);
+    progress.set_work(counted.1);
+    progress.bytes.store(counted.2, Ordering::Relaxed);
+    match result {
+        Ok(OpOutcome::Done) => {
+            if std::fs::symlink_metadata(arke_core::path::verbatim(target)).is_ok() {
+                // Kept where it was (too big for the bin, or Windows was told no).
+                return fail(FailReason::NoRecycleBin, String::new());
+            }
+            log::info!(
+                "replace: {} went to the Recycle Bin first",
+                target.display()
+            );
+            match undo {
+                Some(Undo::PutBack(mut items)) if !items.is_empty() => Ok(Some(items.remove(0))),
+                _ => {
+                    log::warn!(
+                        "replace: {} is in the Recycle Bin, but where wasn't recorded",
+                        target.display()
+                    );
+                    Ok(None)
+                }
+            }
+        }
+        Ok(OpOutcome::Cancelled) => fail(FailReason::Other, "cancelled".into()),
+        Err(PlatformError::Items { failed }) => {
+            let failure = failed.into_iter().next().unwrap_or_else(|| {
+                ItemFailure::new(target.clone(), FailReason::Other, String::new())
+            });
+            Err(ItemFailure {
+                path: item.source.clone(),
+                ..failure
+            })
+        }
+        Err(error) => fail(FailReason::Other, error.to_string()),
     }
 }
 
@@ -616,9 +787,18 @@ fn elevated(
             .approved
             .store(true, std::sync::atomic::Ordering::Relaxed);
         if is_transfer {
-            let (result, _) = engine_settled(op, owner, &progress, true);
+            // Plugin patch arke-conflict-default: originals a replace would write over go
+            // to the Recycle Bin first, here as administrator; an original that can't be
+            // recycled keeps its item out, reported. Nothing is recorded to undo, as for
+            // the rest of an elevated operation: the originals are in the bin to restore.
+            let (op, _restore, failed, cancelled) = recycle_replaced(op, owner, &progress, true);
+            let result = if cancelled {
+                Ok(OpOutcome::Cancelled)
+            } else {
+                engine_settled(&op, owner, &progress, true).0
+            };
             remove_emptied(&op.emptied);
-            result
+            with_failures(result, failed)
         } else {
             // This thread ends with the operation, and the setting with it.
             WINDOWS_ASKS.set(unsure);

@@ -237,14 +237,23 @@ pub fn run_settled_with(
 /// reported, never written over. Every item to put back must still be where the operation left
 /// it, or nothing is done ([`PlatformError::Missing`]), as with the copy engine on Windows.
 pub fn undo(
-    undo: &Undo,
+    what: &Undo,
     progress: &Arc<OpProgress>,
     bin: &dyn Bin,
     words: &Words,
 ) -> Result<OpOutcome, PlatformError> {
     let mut run = Run::new(progress, words, Rules::USER);
-    progress.set_work_total(undo.len() as u64, false);
-    match undo {
+    progress.set_work_total(what.len() as u64, false);
+    match what {
+        Undo::Then(steps) => {
+            for step in steps {
+                let result = undo(step, progress, bin, words)?;
+                if result == OpOutcome::Cancelled {
+                    return Ok(result);
+                }
+            }
+            return Ok(OpOutcome::Done);
+        }
         Undo::PutBack(items) => {
             if let Some(gone) = items
                 .iter()

@@ -2340,10 +2340,10 @@ pub(crate) mod shader_resources {
     #[cfg(debug_assertions)]
     use windows::{
         Win32::Graphics::Direct3D::{
-            Fxc::{D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompileFromFile},
+            Fxc::{D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompile},
             ID3DBlob,
         },
-        core::{HSTRING, PCSTR},
+        core::PCSTR,
     };
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -2456,9 +2456,14 @@ pub(crate) mod shader_resources {
 
             let mut compile_blob = None;
             let mut error_blob = None;
-            let shader_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("src/shaders.hlsl")
-                .canonicalize()?;
+            // Arke custom build: embed the shader source instead of reading it from
+            // CARGO_MANIFEST_DIR at runtime, so a debug_assertions build also opens
+            // windows on machines without the source tree.
+            let shader_source = format!(
+                "{}\n{}",
+                include_str!("alpha_correction.hlsl"),
+                include_str!("shaders.hlsl").replacen("#include \"alpha_correction.hlsl\"", "", 1)
+            );
 
             let entry_point = PCSTR::from_raw(entry.as_ptr());
             let target_cstr = PCSTR::from_raw(target.as_ptr());
@@ -2468,8 +2473,10 @@ pub(crate) mod shader_resources {
                 D3D_COMPILE_STANDARD_FILE_INCLUDE as usize,
             );
 
-            let ret = D3DCompileFromFile(
-                &HSTRING::from(shader_path.to_str().unwrap()),
+            let ret = D3DCompile(
+                shader_source.as_ptr() as *const std::ffi::c_void,
+                shader_source.len(),
+                PCSTR::from_raw(c"shaders.hlsl".as_ptr() as *const u8),
                 None,
                 include_handler,
                 entry_point,

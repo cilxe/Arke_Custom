@@ -24,6 +24,7 @@ use super::tiles::{
 use super::{Browse, Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::drive_colors::DriveColors;
 use crate::keynav::KeyStop as _;
 use crate::settings::{
     Accent, DarkShade, Density, Material, Settings, SettingsStore, ThemeMode, Tint,
@@ -163,6 +164,271 @@ pub(super) fn tint_options(current: Tint) -> Vec<(Tint, Cow<'static, str>)> {
         options.push((current, Cow::Owned(Accent::hex(color))));
     }
     options
+}
+
+/// Drive colors (plugin patch arke-drive-colors): a color per drive on the tabs, and in
+/// the fuller mode on folder icons too; the sidebar's drive rows carry the same color.
+/// Under the mode, each drive present (and each server already given a color) can be
+/// given a color of its own, from the accent's preset swatches or a `#RRGGBB` code, or
+/// put back to its automatic color.
+pub(super) fn drive_colors_options() -> [(DriveColors, Cow<'static, str>); 3] {
+    [
+        (DriveColors::Off, t!("settings.drive_colors_off")),
+        (DriveColors::Tabs, t!("settings.drive_colors_tabs")),
+        (
+            DriveColors::TabsAndFolders,
+            t!("settings.drive_colors_tabs_folders"),
+        ),
+    ]
+}
+
+pub(super) fn drive_colors(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let head = card(
+        Icon::Drive,
+        t!("settings.drive_colors"),
+        Some(t!("settings.drive_colors_desc")),
+        choice(
+            "drive-colors",
+            &drive_colors_options(),
+            p.s.drive_colors,
+            |st, v| st.drive_colors = v,
+            p.ui,
+        ),
+    );
+    if !p.s.drive_colors.tabs() {
+        return head;
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme::s_8())
+        .child(head)
+        .child(drive_color_rows(p, cx))
+        .into_any_element()
+}
+
+/// The drives (and colored servers) with a row each, the editor for the one picked, and
+/// putting them all back to automatic.
+fn drive_color_rows(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let mut keys: Vec<String> = Vec::new();
+    // The drives the sidebar lists, from the active pane's places: asking the shell here
+    // would read the drives on the UI thread.
+    let places = p
+        .panel
+        .workspace
+        .upgrade()
+        .and_then(|ws| ws.read(cx).sidebar.read(cx).props.view.clone())
+        .map(|view| view.read(cx).places.clone());
+    for place in places.iter().flat_map(|places| places.iter()) {
+        if matches!(place.kind, crate::shell::PlaceKind::Drive { .. })
+            && let Some(key) = crate::drive_colors::key_of(&place.path)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    for key in p.s.drive_color_custom.keys() {
+        if !keys.contains(key) {
+            keys.push(key.clone());
+        }
+    }
+    keys.sort();
+    let rows: Vec<AnyElement> = keys.iter().map(|key| drive_color_row(p, key, cx)).collect();
+    let editing = p.panel.drive_edit.clone().filter(|key| keys.contains(key));
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme::s_4())
+        .children(rows)
+        .when_some(editing, |d, key| d.child(drive_color_editor(p, &key, cx)))
+        .when(!p.s.drive_color_custom.is_empty(), |d| {
+            d.child(div().flex().justify_end().child(text_button(
+                "drive-colors-reset-all",
+                t!("settings.drive_colors_reset_all"),
+                |_, _, cx| set(cx, |s| s.drive_color_custom.clear()),
+            )))
+        })
+        .into_any_element()
+}
+
+/// One drive's row: its color, its letter or server name, its code or "automatic", and
+/// (where it has a color of its own) putting it back to automatic. Picking the row opens
+/// its editor under the rows.
+fn drive_color_row(p: &Page<'_>, key: &str, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let custom = p.s.drive_color_custom.get(key);
+    let tint = crate::drive_colors::resolve(
+        &std::path::PathBuf::from(format!("{key}:\\")),
+        &p.s.drive_color_custom,
+    )
+    .or_else(|| {
+        crate::drive_colors::resolve(
+            &std::path::PathBuf::from(format!(r"\\{key}\share")),
+            &p.s.drive_color_custom,
+        )
+    });
+    let color = tint.map_or(theme::text_muted(), |t| t.base());
+    let label = if key.len() == 1 {
+        format!("{key}:")
+    } else {
+        key.to_string()
+    };
+    let picked = p.panel.drive_edit.as_deref() == Some(key);
+    let pick_key = key.to_string();
+    let reset_key = key.to_string();
+    div()
+        .id(gpui::ElementId::Name(format!("drive-color-{key}").into()))
+        .debug_selector(move || format!("drive-color-{key}"))
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .px(theme::s_8())
+        .py(theme::s_4())
+        .rounded(theme::r_8())
+        .cursor_pointer()
+        .when(picked, |d| d.bg(theme::wash_strong()))
+        .hover(|s| s.bg(theme::wash()))
+        .child(
+            div()
+                .size(theme::s_16())
+                .flex_none()
+                .rounded(theme::R_FULL)
+                .border_1()
+                .border_color(theme::line_strong())
+                .bg(color),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .text_size(theme::fs_12())
+                .text_color(theme::text_muted())
+                .child(match custom {
+                    Some(code) => code.clone(),
+                    None => t!("settings.drive_colors_auto").into_owned(),
+                }),
+        )
+        .when(custom.is_some(), |d| {
+            d.child(
+                div()
+                    .id(gpui::ElementId::Name(
+                        format!("drive-color-reset-{reset_key}").into(),
+                    ))
+                    .px(theme::s_8())
+                    .py(theme::s_2())
+                    .rounded(theme::r_4())
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_muted())
+                    .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
+                    .child(t!("settings.drive_colors_auto").into_owned())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let key = reset_key.clone();
+                        set(cx, move |s| {
+                            s.drive_color_custom.remove(&key);
+                        });
+                    }),
+            )
+        })
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.select_drive(pick_key.clone(), window, cx);
+        }))
+        .into_any_element()
+}
+
+/// The picked drive's editor: the accent's preset swatches and a `#RRGGBB` code, as the
+/// accent's own custom editor.
+fn drive_color_editor(p: &Page<'_>, key: &str, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let current = p.s.drive_color_custom.get(key).cloned();
+    let swatches: Vec<AnyElement> = theme::ACCENT_PRESETS
+        .iter()
+        .enumerate()
+        .map(|(ix, &(name, color))| {
+            let code = crate::settings::Accent::hex(color);
+            let selected = current.as_deref() == Some(code.as_str());
+            let key = key.to_string();
+            let label = accent_name(name).into_owned();
+            let dot = div()
+                .id(("drive-swatch", ix))
+                .debug_selector(move || format!("drive-swatch-{ix}"))
+                .a11y(gpui::Role::Button, label.clone())
+                .size(swatch_size())
+                .flex_none()
+                .rounded(theme::R_FULL)
+                .border_1()
+                .border_color(theme::line_strong())
+                .bg(theme::accent_preview(color))
+                .cursor_pointer()
+                .tooltip(crate::workspace::tooltip(label))
+                .on_click(move |_, _, cx| {
+                    let (key, code) = (key.clone(), code.clone());
+                    set(cx, move |s| {
+                        s.drive_color_custom.insert(key, code);
+                    });
+                });
+            swatch_ring(selected, dot.into_any_element()).into_any_element()
+        })
+        .collect();
+    let code = crate::components::field(&p.panel.drive_input, p.window, cx)
+        .debug_selector(|| "drive-color-code".to_owned())
+        .w(crate::theme::scaled_px(96.))
+        .h(theme::h_ctl_sm())
+        .text_size(theme::fs_12());
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(theme::s_8())
+        .px(theme::s_8())
+        .children(swatches)
+        .child(code)
+        .into_any_element()
+}
+
+impl SettingsPanel {
+    /// Picks the drive whose color is edited, showing its current color in the code box.
+    fn select_drive(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.drive_edit = Some(key.clone());
+        let settings = SettingsStore::global(cx).read(cx).settings.clone();
+        let code = settings.drive_color_custom.get(&key).cloned().or_else(|| {
+            crate::drive_colors::resolve(
+                &std::path::PathBuf::from(format!("{key}:\\")),
+                &settings.drive_color_custom,
+            )
+            .map(|tint| crate::drive_colors::hex_of(tint.base()))
+        });
+        if let Some(code) = code {
+            self.drive_input
+                .update(cx, |input, cx| input.set_text(code, cx));
+        }
+        let _ = window;
+        cx.notify();
+    }
+
+    /// The picked drive's code box: a complete `#RRGGBB` applies at once, so the tabs
+    /// follow while typing, as the accent's does.
+    pub(super) fn on_drive_input(
+        &mut self,
+        input: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.drive_edit.clone() else {
+            return;
+        };
+        let text = input.read(cx).committed_text();
+        let complete = text.trim().trim_start_matches('#').len() == 6;
+        if (complete || *event == InputEvent::Confirm)
+            && let Some(color) = crate::drive_colors::parse_hex(&text)
+        {
+            let code = crate::drive_colors::hex_of(color);
+            set(cx, move |s| {
+                s.drive_color_custom.insert(key, code);
+            });
+        }
+        if matches!(event, InputEvent::Confirm | InputEvent::Cancel) {
+            window.focus(&self.focus, cx);
+        }
+    }
 }
 
 /// Accent: a round swatch per color and Windows' own, as one radio group, then "Custom", which
