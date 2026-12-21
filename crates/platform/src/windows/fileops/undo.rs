@@ -6,8 +6,9 @@ use std::sync::Arc;
 use arke_core::wide;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION, FileOperation, IFileOperation,
-    IFileOperationProgressSink, IShellItem, SHCreateItemFromParsingName,
+    FILEOPERATION_FLAGS, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION,
+    FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem,
+    SHCreateItemFromParsingName,
 };
 use windows::core::PCWSTR;
 
@@ -100,6 +101,10 @@ fn undo_with(
                 .iter()
                 .all(|path| matches!(limits.take(path, None, &|| false), Fit::Bin(_)));
             WINDOWS_ASKS.set(!fits);
+            // With Arke's progress the engine's window is hidden, so a delete confirmation
+            // would wait unseen for ever (#642): what fits the bin is asked nothing. What
+            // may not fit keeps Windows' window and its question (`WINDOWS_ASKS`).
+            let silent = silent || (fits && HIDE_PROGRESS.get());
             let result = run(
                 &FileOp::Delete {
                     paths: paths.clone(),
@@ -176,7 +181,10 @@ fn undo_with(
             // (`FOF_SILENT`) the engine would wait on a question nobody sees (#642), so the name
             // is renamed then too.
             let flags = if cookie.is_some() || HIDE_PROGRESS.get() {
-                FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR
+                // Nothing may be asked either: with Arke's progress the question would be
+                // hidden and wait for ever (#642). The sink refuses a taken name, and a
+                // collision after its look is renamed, so no confirmation is owed.
+                FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR | FOF_NOCONFIRMATION
             } else {
                 FILEOPERATION_FLAGS(0)
             };
