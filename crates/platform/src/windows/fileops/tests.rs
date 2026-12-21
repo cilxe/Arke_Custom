@@ -524,6 +524,18 @@ fn settled(op: SettledOp) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
         .expect("the operation did not finish: Windows may be showing a dialog")
 }
 
+/// Runs a tracked undo the way the app does: on a background thread, not the test
+/// thread, failing the test instead of hanging if Windows shows a dialog.
+fn undo_tracked_bg(undo: Undo) -> Result<OpOutcome, PlatformError> {
+    let progress = Arc::new(crate::types::OpProgress::default());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(undo_tracked(&undo, None, &progress));
+    });
+    rx.recv_timeout(Duration::from_secs(30))
+        .expect("the undo did not finish: Windows may be showing a dialog")
+}
+
 fn placed(source: &Path, folder: &Path, landing: Landing) -> Placed {
     Placed {
         source: source.to_path_buf(),
@@ -598,12 +610,7 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
     assert_eq!(restore[0].parent, into);
     assert_eq!(restore[0].name, "a.txt");
     assert_eq!(
-        undo_tracked(
-            &Undo::Then(steps),
-            None,
-            &Arc::new(crate::types::OpProgress::default())
-        )
-        .map_err(|e| e.to_string()),
+        undo_tracked_bg(Undo::Then(steps)).map_err(|e| e.to_string()),
         Ok(OpOutcome::Done)
     );
     assert_eq!(
@@ -647,8 +654,7 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
     assert!(into.join("x.txt").exists());
     let step = undo_step.expect("a move has an undo step");
     assert_eq!(
-        undo_tracked(&step, None, &Arc::new(crate::types::OpProgress::default()))
-            .map_err(|e| e.to_string()),
+        undo_tracked_bg(step).map_err(|e| e.to_string()),
         Ok(OpOutcome::Done)
     );
     assert_eq!(fs::read_to_string(&x).unwrap(), "x");
