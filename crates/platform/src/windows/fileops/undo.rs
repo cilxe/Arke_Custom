@@ -38,6 +38,19 @@ pub fn undo_tracked(
     owner: Option<WindowRef>,
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> Result<OpOutcome, PlatformError> {
+    // Steps run one after another, each with its own sink: a remove counts its top items
+    // and asks nothing about names, a put-back refuses a taken name, and one sink advised
+    // to two engine operations in turn is neither.
+    if let Undo::Then(steps) = undo {
+        let mut result = Ok(OpOutcome::Done);
+        for step in steps {
+            result = and_then(result, undo_tracked(step, owner, progress));
+            if matches!(result, Ok(OpOutcome::Cancelled)) {
+                break;
+            }
+        }
+        return result;
+    }
     let recorder: IFileOperationProgressSink = Recorder {
         done: std::cell::RefCell::new(Vec::new()),
         progress: Some(Arc::clone(progress)),
