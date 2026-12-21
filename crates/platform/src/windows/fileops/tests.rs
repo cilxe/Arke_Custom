@@ -525,15 +525,30 @@ fn settled(op: SettledOp) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
 }
 
 /// Runs a tracked undo the way the app does: on a background thread, not the test
-/// thread, failing the test instead of hanging if Windows shows a dialog.
-fn undo_tracked_bg(undo: Undo) -> Result<OpOutcome, PlatformError> {
+/// thread, failing the test instead of hanging if Windows shows a dialog. The label
+/// names the step in `[undo-diag]` markers and in the timeout panic, so a hang in CI
+/// says which step it hung in.
+fn undo_tracked_bg(label: &str, undo: Undo) -> Result<OpOutcome, PlatformError> {
+    use std::io::Write;
+    eprintln!("[undo-diag] {label} start");
+    let _ = std::io::stderr().flush();
     let progress = Arc::new(crate::types::OpProgress::default());
     let (tx, rx) = std::sync::mpsc::channel();
+    let thread_label = label.to_owned();
     std::thread::spawn(move || {
-        let _ = tx.send(undo_tracked(&undo, None, &progress));
+        eprintln!("[undo-diag] {thread_label} thread start");
+        let _ = std::io::stderr().flush();
+        let result = undo_tracked(&undo, None, &progress);
+        eprintln!("[undo-diag] {thread_label} thread done: {result:?}");
+        let _ = std::io::stderr().flush();
+        let _ = tx.send(result);
     });
-    rx.recv_timeout(Duration::from_secs(30))
-        .expect("the undo did not finish: Windows may be showing a dialog")
+    let result = rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|_| panic!("[undo-diag] {label} timed out after 10s: the undo step hung"));
+    eprintln!("[undo-diag] {label} done: {result:?}");
+    let _ = std::io::stderr().flush();
+    result
 }
 
 fn placed(source: &Path, folder: &Path, landing: Landing) -> Placed {
@@ -609,10 +624,20 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
     assert_eq!(restore.len(), 1, "{restore:?}");
     assert_eq!(restore[0].parent, into);
     assert_eq!(restore[0].name, "a.txt");
-    assert_eq!(
-        undo_tracked_bg(Undo::Then(steps)).map_err(|e| e.to_string()),
-        Ok(OpOutcome::Done)
-    );
+    // Run the steps one by one (as `undo_tracked` does for `Then`) so a hang names
+    // its step: removing what the copy made, then putting the original back.
+    for step in steps {
+        let label = match &step {
+            Undo::Remove(_) => "remove",
+            Undo::PutBack(_) => "putback",
+            Undo::Then(_) => "then",
+        };
+        assert_eq!(
+            undo_tracked_bg(label, step).map_err(|e| e.to_string()),
+            Ok(OpOutcome::Done),
+            "[undo-diag] {label} step failed"
+        );
+    }
     assert_eq!(
         fs::read_to_string(&old_a).unwrap(),
         "old a",
@@ -654,8 +679,9 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
     assert!(into.join("x.txt").exists());
     let step = undo_step.expect("a move has an undo step");
     assert_eq!(
-        undo_tracked_bg(step).map_err(|e| e.to_string()),
-        Ok(OpOutcome::Done)
+        undo_tracked_bg("move-undo", step).map_err(|e| e.to_string()),
+        Ok(OpOutcome::Done),
+        "[undo-diag] move-undo step failed"
     );
     assert_eq!(fs::read_to_string(&x).unwrap(), "x");
     assert!(!into.join("x.txt").exists());
