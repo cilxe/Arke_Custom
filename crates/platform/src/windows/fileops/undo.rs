@@ -108,6 +108,11 @@ fn undo_with(
         }
         // Created items already gone count as undone.
         Undo::Remove(paths) => {
+            // What a copy made is recorded item by item, folders and what is inside them
+            // alike; handing the engine both a folder and its contents asks it to recycle
+            // the contents twice, and the second time they are already gone with the
+            // folder. Only the outermost items go to the engine.
+            let paths = outermost(paths);
             // More than the Recycle Bin holds: Windows asks about it, as for its own undo.
             let mut limits = fast_recycle::Limits::default();
             let fits = paths
@@ -120,7 +125,7 @@ fn undo_with(
             let silent = silent || (fits && HIDE_PROGRESS.get());
             let result = run(
                 &FileOp::Delete {
-                    paths: paths.clone(),
+                    paths,
                     recycle: true,
                 },
                 owner,
@@ -215,6 +220,23 @@ fn undo_with(
     }
 }
 
+/// `paths` without any item another item in the list already covers (a folder and what is
+/// inside it, or the same item twice), in their original order.
+fn outermost(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let covered = paths.iter().any(|other| {
+            arke_core::path::is_within(path, other) && !arke_core::path::is_within(other, path)
+        }) || kept
+            .iter()
+            .any(|other| arke_core::path::key(other) == arke_core::path::key(path));
+        if !covered {
+            kept.push(path.clone());
+        }
+    }
+    kept
+}
+
 /// Puts `item` back by renaming it with `\\?\` paths when where it is, or where it goes back to, is
 /// past `MAX_PATH` (#645): the shell can't take such a path on a share, and on a drive the engine
 /// would work by 8.3 names. Returns whether it was handled here; one that goes back to another
@@ -258,5 +280,31 @@ fn put_back_directly(
             failed.push(ItemFailure::new(at, reason, message(&error)));
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy records folders and their contents alike; undoing it recycles only the
+    /// outermost items, once each.
+    #[test]
+    fn outermost_drops_covered_items() {
+        let paths = vec![
+            PathBuf::from(r"C:\dest\Docs\a.txt"),
+            PathBuf::from(r"C:\dest\Docs\sub\c.txt"),
+            PathBuf::from(r"C:\dest\Docs\sub"),
+            PathBuf::from(r"C:\dest\Docs\A.TXT"),
+            PathBuf::from(r"C:\dest\Docs\b (2).txt"),
+        ];
+        assert_eq!(
+            outermost(&paths),
+            [
+                PathBuf::from(r"C:\dest\Docs\a.txt"),
+                PathBuf::from(r"C:\dest\Docs\sub"),
+                PathBuf::from(r"C:\dest\Docs\b (2).txt"),
+            ]
+        );
     }
 }
