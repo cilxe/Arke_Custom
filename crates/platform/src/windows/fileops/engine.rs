@@ -618,8 +618,13 @@ pub(super) fn run(
             if *recycle {
                 // Arke hands over only what fits its drive's bin (`Limits::take`). Where it can't
                 // tell, Windows asks before deleting anything for good, as in File Explorer
-                // (`WINDOWS_ASKS`), instead of doing it without a word (#586, #1132).
-                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING;
+                // (`WINDOWS_ASKS`), instead of doing it without a word (#586, #1132). The
+                // warning is asked for only then: it overrides `FOF_NOCONFIRMATION`, so with
+                // Arke's progress (no window of the engine's own) it would wait unseen (#642).
+                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
+                if WINDOWS_ASKS.get() {
+                    flags |= FOF_WANTNUKEWARNING;
+                }
             } else {
                 // Arke has already confirmed the permanent delete.
                 flags |= FOF_NOCONFIRMATION;
