@@ -48,19 +48,62 @@ administrator). Declined, only those programs keep using File Explorer.
 put back exactly when you turn the setting off or run `arke --restore-explorer`. Turning it off or
 removing Arke asks to remove the COM class again.
 
+**A copy you didn't install** (an exe run from where you downloaded or copied it, not the
+installer's, winget's or Scoop's) puts the same values back each time it quits, without turning the
+setting off: while it isn't running, folders open in File Explorer, so moving or deleting the exe
+never leaves folders that don't open. The next time it starts, it registers again. An update that
+restarts it keeps the registration. While Arke runs, renaming its exe or moving it to another folder
+of the same drive is followed: the registration names the new place at once. Programs running as
+administrator need the approval again for that place ("Fix" under the setting).
+
+**A portable copy** (with a `data` folder or a `portable` file next to it) never registers anything,
+and shows the setting off. When it starts and finds folders registered to an Arke exe that is gone,
+or to itself (registered before it was made portable), it puts back what was there before, as
+`arke --restore-explorer` does, and turns that copy's setting off; another program's values and
+another copy of Arke that is still there are left alone.
+
 Arke also keeps watching for new File Explorer windows for the cases the registration can't reach,
-such as `explorer.exe /select,...`. On PCs where Windows sends Win+E straight to File Explorer without
+such as `explorer.exe /select,...`. It hides such a window, opens its folder in Arke and closes the
+window, or shows it again if Arke can't open the folder; when a program running as administrator
+asked for it, the window is hidden the moment it appears. Clicking the taskbar's File Explorer icon
+can make Windows show one of its own windows that is otherwise always hidden, named
+`MS_WebcheckMonitor`; Arke hides that one again. The log names each window Arke acts on and its
+process. On PCs where Windows sends Win+E straight to File Explorer without
 asking the registration (a change Windows has been rolling out since late 2026), Arke takes Win+E with
 a keyboard hook while it runs in the background: it only reacts to E while a Windows key is held and
 never records what you type. When File Explorer opens at Home or This PC anyway, the log gets one line
 saying how long ago a key and a Windows key reached the hook, and whether Shift, Ctrl or Alt was held
 with a Win+E; when the program in front ran as administrator (Windows passes none of its keys to
-the hook then), also that program's file name. Where no hook runs, the line says instead what Arke
+the hook then), also that program's file name. When a program running as administrator asks File
+Explorer for a window, which Arke can't take from it, the log names that program. Where no hook runs, the line says instead what Arke
 read to decide that Windows doesn't send Win+E straight to File Explorer. Each Win+E Arke takes gets
 a line too: how long the hook took, and whether another program's keyboard hook kept the key or sent
 it again. The same Windows change sends the taskbar's File Explorer icon straight to File Explorer,
 which Arke does not work around: Settings › Integration says so under the setting, and the way to
 have the icon open Arke is to unpin File Explorer from the taskbar and pin Arke instead.
+
+## Pin to Start
+
+Windows only lets File Explorer itself run "Pin to Start", so Arke asks Explorer to run it
+through a small bridge DLL. Nothing is written until you first click "Pin to Start" (or
+"Unpin from Start") in a context menu: then the DLL embedded in Arke is extracted to
+`%LOCALAPPDATA%\Arke\start-pin\<hash>\arke_start_pin.dll` and three per-user keys are
+written under `HKEY_CURRENT_USER\Software\Classes` — the COM class
+`CLSID\{F9202266-05B2-4827-952A-FC416FDFEF31}\InprocServer32` (the DLL's path, plus an
+`ArkeExe` value naming the Arke exe), the `.arke-start-pin` extension, and its verb
+`Arke.StartPin.Request\shell\ArkeStartPin`. No administrator approval is needed, and
+nothing machine-wide changes. Whatever was in those keys before is saved to
+`%APPDATA%\Arke\start-pin-backup.json` and put back when the registration is undone; a
+value another program set is never overwritten.
+
+There is one such registration per user, shared by every copy of Arke: it names the copy
+that last used the feature, installed or portable, and clicking "Pin to Start" in another
+copy repoints it there (a moved exe is repaired the same way, before the pin runs).
+Merely starting a copy never repoints it away from another copy that is still there.
+Turning off Settings › Integration › "Pin to Start from the context menu" hides the item,
+unregisters and deletes the extracted DLLs; removing Arke does the same when the
+registration names the copy being removed. An x64 Arke on ARM64 Windows hides the item,
+because Explorer there couldn't load its DLL.
 
 ## Folders you have no permission to open
 
@@ -110,6 +153,8 @@ From a terminal or a script: `arke --uninstall`, with `--keep-settings`, `--quie
 the administrator prompt) or `--dry-run` (only lists what it would remove). Installed with Scoop?
 `arke --uninstall` leaves the exe to it; remove it with `scoop uninstall arke`.
 
-Removing Arke by hand instead? Turn "Open folders in Arke" off (or run `arke --restore-explorer`)
-**before** deleting the exe, so folders keep opening in File Explorer. Already deleted it and folders
-don't open? Run `arke --restore-explorer` with any copy of Arke, a portable one too.
+Removing an installed Arke by hand instead? Turn "Open folders in Arke" off (or run
+`arke --restore-explorer`) **before** deleting the exe, so folders keep opening in File Explorer:
+Windows starts the exe from where it was registered and doesn't fall back to File Explorer when it is
+gone. Already deleted it and folders don't open? Run `arke --restore-explorer` with any copy of Arke,
+a portable one too.

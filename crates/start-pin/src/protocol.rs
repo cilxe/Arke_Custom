@@ -1,0 +1,240 @@
+//! What Arke and the DLL inside Explorer agree on: the names the registration uses, the pipe
+//! name, and the bytes of one request. Pure code, built on every system so the tests run
+//! anywhere; the Windows-only halves are in `lib.rs` (the DLL) and arke-platform (the client).
+//!
+//! How a pin reaches Explorer: Windows' own Start-pin handler only answers explorer.exe, so
+//! Arke asks Explorer's shell dispatch to run the verb [`VERB`] on a throwaway file whose
+//! extension ([`EXTENSION`]) is registered to this crate's COM class. Explorer loads the DLL,
+//! whose `Execute` gets a one-time nonce as its parameter, connects back to Arke's named pipe
+//! (`\\.\pipe\Arke.StartPin.<nonce>`), reads one [`Request`], and runs the native handler from
+//! inside Explorer. The reply is one `HRESULT` (little-endian `i32`).
+
+/// Arke's own COM class for the bridge (the `DelegateExecute` of [`VERB`]). Generated for Arke;
+/// it must never change, or registrations in the wild would point at a class nothing serves.
+pub const CLSID: &str = "{F9202266-05B2-4827-952A-FC416FDFEF31}";
+/// [`CLSID`] as a number, for `DllGetClassObject` and `CoCreateInstance`.
+pub const CLSID_U128: u128 = 0xF920_2266_05B2_4827_952A_FC41_6FDF_EF31;
+/// The throwaway file's extension. Nothing else uses it; it exists only so the shell has a
+/// class to hang the verb on.
+pub const EXTENSION: &str = ".arke-start-pin";
+/// The ProgId [`EXTENSION`] points at.
+pub const PROG_ID: &str = "Arke.StartPin.Request";
+/// The verb Explorer is asked to run on the throwaway file.
+pub const VERB: &str = "ArkeStartPin";
+/// The named pipe's prefix; the nonce follows it.
+pub const PIPE_PREFIX: &str = r"\\.\pipe\Arke.StartPin.";
+/// The DLL's file name where Arke puts it (`%LOCALAPPDATA%\Arke\start-pin\<hash>\`).
+pub const DLL_FILE_NAME: &str = "arke_start_pin.dll";
+/// The registry value beside `InprocServer32`'s default that names the Arke exe which
+/// registered the DLL. The DLL only takes requests from that exe; Arke reads it to tell
+/// whether the registration is its own and current.
+pub const ARKE_EXE_VALUE: &str = "ArkeExe";
+
+/// The request format's version.
+const VERSION: u32 = 1;
+/// Header bytes: version, pin flag, character count, each a little-endian `u32`.
+pub const HEADER_LEN: usize = 12;
+const HEADER: usize = HEADER_LEN;
+/// The longest path a request may name, in UTF-16 code units (Windows' own long-path limit).
+const MAX_CHARACTERS: u32 = 32_767;
+
+/// One pin or unpin, as Arke sends it and the DLL reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    /// Pin to Start (`true`) or unpin (`false`).
+    pub pin: bool,
+    /// The item's path, as UTF-16 code units (a path need not be valid Unicode).
+    pub path: Vec<u16>,
+}
+
+impl Request {
+    /// The request as bytes: the header, then the path's UTF-16 code units, little-endian,
+    /// without a terminator.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER + self.path.len() * 2);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&u32::from(self.pin).to_le_bytes());
+        let characters = u32::try_from(self.path.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&characters.to_le_bytes());
+        for unit in &self.path {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out
+    }
+
+    /// The request in `bytes`, which must hold exactly one. `None` for anything malformed: a
+    /// version this build doesn't speak, a pin flag that isn't 0 or 1, a character count the
+    /// bytes don't match, an empty or over-long path, or a NUL inside the path.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let word = |at: usize| -> Option<u32> {
+            bytes
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        if word(0)? != VERSION {
+            return None;
+        }
+        let pin = match word(4)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let characters = word(8)?;
+        if characters == 0 || characters > MAX_CHARACTERS {
+            return None;
+        }
+        let body = bytes.get(HEADER..)?;
+        if body.len() != characters as usize * 2 {
+            return None;
+        }
+        let path: Vec<u16> = body
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        if path.contains(&0) {
+            return None;
+        }
+        Some(Self { pin, path })
+    }
+
+    /// How many bytes [`Request::encode`] makes for a path of `characters` code units; the DLL
+    /// reads the header first, then exactly the rest.
+    #[must_use]
+    pub const fn encoded_len(characters: u32) -> Option<usize> {
+        if characters == 0 || characters > MAX_CHARACTERS {
+            None
+        } else {
+            Some(HEADER + characters as usize * 2)
+        }
+    }
+
+    /// The header's character count, when `header` is a header this build speaks.
+    #[must_use]
+    pub fn header_characters(header: &[u8]) -> Option<u32> {
+        if header.len() != HEADER {
+            return None;
+        }
+        let word = |at: usize| {
+            u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
+        };
+        (word(0) == VERSION && word(4) <= 1).then(|| word(8))
+    }
+}
+
+/// Whether `nonce` is a GUID in the one form Arke mints (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`,
+/// hex digits either case, no braces). The nonce becomes part of a pipe name and a file name,
+/// so nothing else may pass: no separators, no dots, no second word.
+#[must_use]
+pub fn is_nonce(nonce: &str) -> bool {
+    let bytes = nonce.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(at, &b)| {
+            if matches!(at, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// The pipe Arke listens on for `nonce`.
+#[must_use]
+pub fn pipe_name(nonce: &str) -> String {
+    format!("{PIPE_PREFIX}{nonce}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(pin: bool, path: &str) -> Request {
+        Request {
+            pin,
+            path: path.encode_utf16().collect(),
+        }
+    }
+
+    #[test]
+    fn a_request_round_trips() {
+        for pin in [true, false] {
+            let sent = request(pin, r"C:\Users\kyle\資料 夾\app.exe");
+            assert_eq!(Request::decode(&sent.encode()), Some(sent));
+        }
+        // A lone surrogate is a valid NTFS name and survives as code units.
+        let sent = Request {
+            pin: true,
+            path: vec![0x43, 0x3A, 0x5C, 0xD800],
+        };
+        assert_eq!(Request::decode(&sent.encode()), Some(sent));
+    }
+
+    #[test]
+    fn malformed_requests_are_refused() {
+        let good = request(true, r"C:\a.txt").encode();
+        let mut version = good.clone();
+        version[0] = 2;
+        assert_eq!(Request::decode(&version), None, "another version");
+        let mut pin = good.clone();
+        pin[4] = 2;
+        assert_eq!(Request::decode(&pin), None, "pin flag 2");
+        assert_eq!(Request::decode(&good[..good.len() - 2]), None, "cut short");
+        let mut longer = good.clone();
+        longer.extend_from_slice(&[0, 0]);
+        assert_eq!(Request::decode(&longer), None, "trailing bytes");
+        assert_eq!(Request::decode(&[]), None);
+        assert_eq!(Request::decode(&good[..HEADER]), None, "header only");
+        let empty = Request {
+            pin: true,
+            path: Vec::new(),
+        };
+        assert_eq!(Request::decode(&empty.encode()), None, "empty path");
+        let nul = Request {
+            pin: true,
+            path: vec![0x43, 0, 0x61],
+        };
+        assert_eq!(Request::decode(&nul.encode()), None, "NUL in the path");
+        // A character count past the limit, whatever the bytes say.
+        let mut huge = good;
+        huge[8..12].copy_from_slice(&(MAX_CHARACTERS + 1).to_le_bytes());
+        assert_eq!(Request::decode(&huge), None);
+    }
+
+    #[test]
+    fn the_header_says_how_much_follows() {
+        let sent = request(false, r"D:\x").encode();
+        assert_eq!(Request::header_characters(&sent[..HEADER]), Some(4));
+        assert_eq!(Request::encoded_len(4), Some(sent.len()));
+        assert_eq!(Request::encoded_len(0), None);
+        assert_eq!(Request::encoded_len(MAX_CHARACTERS + 1), None);
+        let mut bad = sent[..HEADER].to_vec();
+        bad[0] = 9;
+        assert_eq!(Request::header_characters(&bad), None);
+        assert_eq!(Request::header_characters(&sent[..8]), None);
+    }
+
+    #[test]
+    fn only_a_plain_guid_is_a_nonce() {
+        assert!(is_nonce("f9202266-05b2-4827-952a-fc416fdfef31"));
+        assert!(is_nonce("F9202266-05B2-4827-952A-FC416FDFEF31"));
+        for bad in [
+            "",
+            "f9202266-05b2-4827-952a-fc416fdfef3",
+            "{f9202266-05b2-4827-952a-fc416fdfef31}",
+            "f920226605b24827952afc416fdfef31",
+            r"..\f9202266-05b2-4827-952a-fc416fdfef3",
+            "f9202266-05b2-4827-952a-fc416fdfef3g",
+            "f9202266_05b2_4827_952a_fc416fdfef31",
+            "f9202266-05b2-4827-952a-fc416fdfef31 extra",
+        ] {
+            assert!(!is_nonce(bad), "{bad:?}");
+        }
+        assert_eq!(
+            pipe_name("f9202266-05b2-4827-952a-fc416fdfef31"),
+            r"\\.\pipe\Arke.StartPin.f9202266-05b2-4827-952a-fc416fdfef31"
+        );
+    }
+}
