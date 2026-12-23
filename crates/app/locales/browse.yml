@@ -5062,6 +5062,86 @@ preview.frame_rate:
   it: Frequenza fotogrammi
   pl: Liczba klatek na sekundę
   uk: Частота кадрів
+preview.file_version:
+  en: File version
+  zh-TW: 檔案版本
+  zh-CN: 文件版本
+  de: Dateiversion
+  es: Versión del archivo
+  pt-BR: Versão do arquivo
+  ja: ファイル バージョン
+  ru: "Версия файла"
+  fr: "Version du fichier"
+  ko: "파일 버전"
+  th: "เวอร์ชันไฟล์"
+  vi: Phiên bản tệp
+  it: Versione file
+  pl: Wersja pliku
+  uk: Версія файлу
+preview.product_name:
+  en: Product name
+  zh-TW: 產品名稱
+  zh-CN: 产品名称
+  de: Produktname
+  es: Nombre del producto
+  pt-BR: Nome do produto
+  ja: 製品名
+  ru: "Название продукта"
+  fr: "Nom du produit"
+  ko: "제품 이름"
+  th: "ชื่อผลิตภัณฑ์"
+  vi: Tên sản phẩm
+  it: Nome prodotto
+  pl: Nazwa produktu
+  uk: Назва продукту
+preview.product_version:
+  en: Product version
+  zh-TW: 產品版本
+  zh-CN: 产品版本
+  de: Produktversion
+  es: Versión del producto
+  pt-BR: Versão do produto
+  ja: 製品バージョン
+  ru: "Версия продукта"
+  fr: "Version du produit"
+  ko: "제품 버전"
+  th: "เวอร์ชันผลิตภัณฑ์"
+  vi: Phiên bản sản phẩm
+  it: Versione prodotto
+  pl: Wersja produktu
+  uk: Версія продукту
+preview.company:
+  en: Company
+  zh-TW: 公司
+  zh-CN: 公司
+  de: Firma
+  es: Compañía
+  pt-BR: Empresa
+  ja: 会社名
+  ru: "Компания"
+  fr: "Société"
+  ko: "회사"
+  th: "บริษัท"
+  vi: Công ty
+  it: Società
+  pl: Firma
+  uk: Компанія
+preview.original_filename:
+  en: Original filename
+  zh-TW: 原始檔案名稱
+  zh-CN: 原始文件名
+  de: Originaldateiname
+  es: Nombre de archivo original
+  pt-BR: Nome de arquivo original
+  ja: 元のファイル名
+  ru: "Исходное имя файла"
+  fr: "Nom de fichier d'origine"
+  ko: "원래 파일 이름"
+  th: "ชื่อไฟล์ต้นฉบับ"
+  vi: Tên tệp gốc
+  it: Nome file originale
+  pl: Oryginalna nazwa pliku
+  uk: Оригінальна назва файлу
 preview.nothing_selected:
   en: Select an item to preview it
   zh-TW: "選取要預覽的項目"

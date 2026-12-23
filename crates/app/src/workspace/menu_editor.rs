@@ -2300,6 +2300,7 @@ mod tests {
         let item = |text: &str| {
             Place::Row(Row {
                 text: text.to_owned(),
+                label: None,
                 submenu: false,
                 enabled: true,
                 access: None,

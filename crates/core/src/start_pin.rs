@@ -4,9 +4,14 @@
 //! - `CLSID\{<Arke's class>}\InprocServer32`: the DLL's path (default), `ThreadingModel` =
 //!   `Apartment`, and `ArkeExe` = the exe that registered it (the DLL only takes requests
 //!   from that exe, and Arke reads it to tell whether the registration is its own).
-//! - `.arke-start-pin`: its ProgId.
+//! - `.arke-start-pin`: its ProgId, also named under `OpenWithProgids`.
 //! - `Arke.StartPin.Request\shell\ArkeStartPin`: the verb, whose `command` holds an empty
-//!   default and `DelegateExecute` = Arke's class, so Explorer loads the DLL for it.
+//!   default and `DelegateExecute` = Arke's class, so Explorer loads the DLL for it. The
+//!   same verb is registered under `SystemFileAssociations\.arke-start-pin` too: a
+//!   per-user ProgId association alone was not reliably resolved by Explorer's shell
+//!   dispatch on a real PC (the trigger was refused with the registration verified
+//!   current), and the system-file-associations path is the one Explorer merges for
+//!   extension verbs even when the ProgId side is overlooked.
 //!
 //! Everything goes through the folder handler's [`Registry`] trait (the app implements it
 //! with the Win32 registry API; tests use its `MemoryRegistry`). Registration is lazy — the
@@ -77,13 +82,40 @@ fn command_key() -> String {
     format!(r"{}\command", verb_key())
 }
 
+/// The key of the extension's `OpenWithProgids`.
+fn open_with_key() -> String {
+    classes_key(&format!(r"{}\OpenWithProgids", protocol::EXTENSION))
+}
+
+/// The verb under `SystemFileAssociations` for the extension.
+fn sfa_verb_key() -> String {
+    classes_key(&format!(
+        r"SystemFileAssociations\{}\shell\{}",
+        protocol::EXTENSION,
+        protocol::VERB
+    ))
+}
+
+/// The command of the `SystemFileAssociations` verb.
+fn sfa_command_key() -> String {
+    format!(r"{}\command", sfa_verb_key())
+}
+
 /// Every key Arke may create, deepest first (the order unregistering deletes them in).
 fn our_keys() -> Vec<String> {
     vec![
+        sfa_command_key(),
+        sfa_verb_key(),
+        classes_key(&format!(
+            r"SystemFileAssociations\{}\shell",
+            protocol::EXTENSION
+        )),
+        classes_key(&format!(r"SystemFileAssociations\{}", protocol::EXTENSION)),
         command_key(),
         verb_key(),
         classes_key(&format!(r"{}\shell", protocol::PROG_ID)),
         classes_key(protocol::PROG_ID),
+        open_with_key(),
         extension_key(),
         inproc_key(),
         classes_key(&format!(r"CLSID\{}", protocol::CLSID)),
@@ -152,6 +184,38 @@ fn specs(dll: &Path, exe: &Path) -> Vec<Spec> {
             data: protocol::CLSID.into(),
             ours: |text| text.eq_ignore_ascii_case(protocol::CLSID),
         },
+        Spec {
+            key: classes_key(protocol::PROG_ID),
+            value: "",
+            data: "Arke Start Pin".into(),
+            ours: |text| text == "Arke Start Pin",
+        },
+        Spec {
+            key: sfa_verb_key(),
+            value: "",
+            data: "Arke".into(),
+            ours: |text| text == "Arke",
+        },
+        Spec {
+            key: sfa_command_key(),
+            value: "",
+            data: String::new(),
+            ours: str::is_empty,
+        },
+        Spec {
+            key: sfa_command_key(),
+            value: "DelegateExecute",
+            data: protocol::CLSID.into(),
+            ours: |text| text.eq_ignore_ascii_case(protocol::CLSID),
+        },
+        Spec {
+            key: open_with_key(),
+            value: protocol::PROG_ID,
+            data: String::new(),
+            ours: str::is_empty,
+        },
+        // The extension last, as before: no moment has it pointing at a verb whose class
+        // and association paths aren't registered yet.
         Spec {
             key: extension_key(),
             value: "",
@@ -546,12 +610,20 @@ mod tests {
             reg.text(&command_key(), "DelegateExecute").as_deref(),
             Some(protocol::CLSID)
         );
+        assert_eq!(
+            reg.text(&sfa_command_key(), "DelegateExecute").as_deref(),
+            Some(protocol::CLSID)
+        );
+        assert_eq!(
+            reg.text(&open_with_key(), protocol::PROG_ID).as_deref(),
+            Some("")
+        );
         // Again: idempotent, no writes.
         let writes = reg.writes();
         assert!(!register(&reg, &store, dll(), exe()).unwrap());
         assert_eq!(reg.writes(), writes);
         let undone = unregister(&reg, &store).unwrap();
-        assert!(undone.was_registered && undone.values == 7 && undone.left_alone == 0);
+        assert!(undone.was_registered && undone.values == 12 && undone.left_alone == 0);
         assert_eq!(state(&reg, dll(), exe()).unwrap(), State::Absent);
         assert!(!is_registered(&reg));
         assert!(store.load().unwrap().is_none(), "the backup goes too");
@@ -688,7 +760,7 @@ mod tests {
 
     #[test]
     fn a_failure_part_way_rolls_back() {
-        for fail_at in [0, 3, 6] {
+        for fail_at in [0, 3, 6, 11] {
             let reg = MemoryRegistry::default();
             let store = MemoryBackup::default();
             let failing = Failing {

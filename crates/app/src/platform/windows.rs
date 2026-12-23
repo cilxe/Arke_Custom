@@ -2579,6 +2579,11 @@ impl Shell for WinShell {
         read_shortcut_record(path)
     }
 
+    fn shortcut_arguments(&self, path: &Path) -> Option<String> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        read_shortcut_arguments(path)
+    }
+
     fn file_details(&self, path: &Path) -> crate::shell::FileDetails {
         use std::os::windows::fs::MetadataExt;
         debug_assert!(!arke_core::fs::is_ui_thread());
@@ -4323,26 +4328,31 @@ pub(crate) fn read_shortcut(path: &Path) -> Option<(PathBuf, bool)> {
     read_shortcut_record(path).map(|(target, folder)| (target, folder.unwrap_or(false)))
 }
 
-/// What the shortcut at `path` points to, and whether it recorded that as a folder: `None` when it
-/// has no attributes of its target. Reads the `.lnk` only.
-fn read_shortcut_record(path: &Path) -> Option<(PathBuf, Option<bool>)> {
-    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW};
+/// The shortcut at `path`, loaded for reading what it records; the COM guard must outlive
+/// the link. Only the `.lnk` is read; no Resolve, so no UI and the target is never touched.
+fn load_shortcut(path: &Path) -> Option<(fileops::Com, windows::Win32::UI::Shell::IShellLinkW)> {
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
     };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-    use windows::core::Interface;
-    let _com = crate::platform::windows::fileops::Com::init().ok()?;
+    let com = fileops::Com::init().ok()?;
     let path_w = wide(path.as_os_str());
-    let mut buf = vec![0u16; 32_768];
-    let mut data = WIN32_FIND_DATAW::default();
-    // Only the .lnk is read; no Resolve, so no UI.
     // SAFETY: COM is initialized on this thread. ShellLink is built in.
     let link: IShellLinkW =
         unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
     let file: IPersistFile = link.cast().ok()?;
     // SAFETY: a plain call on a valid object; path_w is NUL-terminated and outlives the call.
     unsafe { file.Load(PCWSTR(path_w.as_ptr()), STGM_READ) }.ok()?;
+    Some((com, link))
+}
+
+/// What the shortcut at `path` points to, and whether it recorded that as a folder: `None` when it
+/// has no attributes of its target. Reads the `.lnk` only.
+fn read_shortcut_record(path: &Path) -> Option<(PathBuf, Option<bool>)> {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW};
+    let (_com, link) = load_shortcut(path)?;
+    let mut buf = vec![0u16; 32_768];
+    let mut data = WIN32_FIND_DATAW::default();
     // SAFETY: a plain call on a valid link; buf and data are valid for the call.
     unsafe { link.GetPath(&mut buf, &raw mut data, 0) }.ok()?;
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -4353,6 +4363,18 @@ fn read_shortcut_record(path: &Path) -> Option<(PathBuf, Option<bool>)> {
     let attributes = data.dwFileAttributes;
     let folder = (attributes != 0).then_some(attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0);
     Some((target, folder))
+}
+
+/// The arguments the shortcut at `path` starts its target with, as stored in the `.lnk`;
+/// `None` when it has none or they can't be read. Reads the `.lnk` only.
+fn read_shortcut_arguments(path: &Path) -> Option<String> {
+    let (_com, link) = load_shortcut(path)?;
+    let mut buf = vec![0u16; 32_768];
+    // SAFETY: a plain call on a valid link; buf is writable for its whole length.
+    unsafe { link.GetArguments(&mut buf) }.ok()?;
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let arguments = String::from_utf16_lossy(&buf[..len]);
+    (!arguments.trim().is_empty()).then_some(arguments)
 }
 
 #[cfg(test)]
@@ -4398,6 +4420,47 @@ mod shortcut_tests {
         );
         let this_pc = make("pc.lnk", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
         assert_eq!(read_shortcut(&this_pc), None);
+    }
+
+    /// The arguments stored in a shortcut are read back with its target, so Properties can
+    /// show both; a shortcut without arguments has none to show.
+    #[test]
+    fn a_shortcut_arguments_are_read() {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        use windows::core::Interface as _;
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, arguments: Option<&str>| {
+            let _com = crate::platform::windows::fileops::Com::init().unwrap();
+            // SAFETY: COM is initialized on this thread; ShellLink is built in.
+            let link: IShellLinkW =
+                unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+            let target = wide(r"D:\tools\app.exe");
+            // SAFETY: target is NUL-terminated and outlives the call.
+            unsafe { link.SetPath(PCWSTR(target.as_ptr())) }.unwrap();
+            if let Some(arguments) = arguments {
+                let arguments = wide(arguments);
+                // SAFETY: arguments is NUL-terminated and outlives the call.
+                unsafe { link.SetArguments(PCWSTR(arguments.as_ptr())) }.unwrap();
+            }
+            let path = dir.path().join(name);
+            let file = wide(path.as_os_str());
+            let saved: IPersistFile = link.cast().unwrap();
+            // SAFETY: file is NUL-terminated and outlives the call.
+            unsafe { saved.Save(PCWSTR(file.as_ptr()), true) }.unwrap();
+            path
+        };
+        let with = make("with.lnk", Some(r#"--flag "a b""#));
+        assert_eq!(
+            read_shortcut(&with),
+            Some((PathBuf::from(r"D:\tools\app.exe"), false))
+        );
+        assert_eq!(
+            read_shortcut_arguments(&with).as_deref(),
+            Some(r#"--flag "a b""#)
+        );
+        let without = make("without.lnk", None);
+        assert_eq!(read_shortcut_arguments(&without), None);
     }
 }
 

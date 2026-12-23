@@ -748,7 +748,9 @@ pub struct Look {
 /// The highlight of a list's current item (the open folder, the active tab) moving to the new
 /// one when that changes, instead of jumping. The change itself is instant (the new item is the
 /// current one, the list shows it at once); only the highlight travels, over [`BASE`], eased
-/// out, changing its shape and look on the way (a tile to a row).
+/// out, changing its shape and look on the way (a tile to a row). A move across the whole
+/// list lands at once instead ([`glide_travels`]): sweeping over every row between reads as
+/// a grey bar straying over the list, not as the highlight going somewhere.
 ///
 /// The owner keeps one [`Glide`] per list and:
 /// - calls [`Glide::target`] once a frame, before the items are built, with the current item;
@@ -767,10 +769,37 @@ struct GlideState<K> {
     key: Option<K>,
     /// Where the current item's highlight is this frame, as its mark notes while it is drawn.
     to: Option<(Bounds<Pixels>, Look)>,
-    /// Where it was drawn last frame (`to`, moved on by the layer once painted).
-    drawn: Option<(Bounds<Pixels>, Look)>,
-    /// A move under way: where it started from and when.
-    from: Option<(Bounds<Pixels>, Look, Instant)>,
+    /// Where it was drawn last frame (`to`, moved on by the layer once painted), and the
+    /// list's scroll offset then: the bounds are the window's, so a list that scrolls while
+    /// the highlight travels (following the new current item into view) would leave the
+    /// travelling highlight behind over unrelated rows without the offset to correct by.
+    drawn: Option<(Bounds<Pixels>, Look, Point<Pixels>)>,
+    /// A move under way: where it started from, when, and the scroll offset then.
+    from: Option<(Bounds<Pixels>, Look, Instant, Point<Pixels>)>,
+}
+
+/// How far the highlight travels at most, in heights of the taller item: further than that
+/// (a favorite at the top of the sidebar to a folder deep in a drive's tree, say) it lands
+/// at once instead of sweeping as a grey bar over every row between.
+const GLIDE_MAX_HEIGHTS: f32 = 4.;
+
+/// Whether the highlight travels from `from` to `to`, or lands there at once
+/// ([`GLIDE_MAX_HEIGHTS`]).
+fn glide_travels(from: Bounds<Pixels>, to: Bounds<Pixels>) -> bool {
+    let (a, b) = (from.center(), to.center());
+    let reach = from.size.height.max(to.size.height) * GLIDE_MAX_HEIGHTS;
+    (b.x - a.x).abs() <= reach && (b.y - a.y).abs() <= reach
+}
+
+/// `bounds` as they sit now that the list has scrolled from `was` to `now`.
+fn glide_scrolled(
+    mut bounds: Bounds<Pixels>,
+    was: Point<Pixels>,
+    now: Point<Pixels>,
+) -> Bounds<Pixels> {
+    bounds.origin.x += now.x - was.x;
+    bounds.origin.y += now.y - was.y;
+    bounds
 }
 
 impl<K> Default for Glide<K> {
@@ -796,7 +825,9 @@ impl<K: PartialEq + Clone + 'static> Glide<K> {
         }
         st.key = key.cloned();
         st.from = match (enabled(), key, st.drawn) {
-            (true, Some(_), Some((bounds, look))) => Some((bounds, look, Instant::now())),
+            (true, Some(_), Some((bounds, look, offset))) => {
+                Some((bounds, look, Instant::now(), offset))
+            }
             _ => None,
         };
     }
@@ -840,8 +871,8 @@ impl<K: PartialEq + Clone + 'static> Glide<K> {
                 let mut st = state.borrow_mut();
                 // The items noted themselves while they were prepainted, before any painting.
                 let to = st.to.take();
-                st.drawn = to;
-                let Some((from, from_look, started)) = st.from else {
+                st.drawn = to.map(|(bounds, look)| (bounds, look, clip.offset()));
+                let Some((from, from_look, started, offset)) = st.from else {
                     return;
                 };
                 let Some((bounds, look)) = to else {
@@ -849,8 +880,15 @@ impl<K: PartialEq + Clone + 'static> Glide<K> {
                     st.from = None;
                     return;
                 };
+                // Where it started, in the list as it is scrolled now.
+                let from = glide_scrolled(from, offset, clip.offset());
                 let elapsed = Instant::now().saturating_duration_since(started);
-                let t = (elapsed.as_secs_f32() / BASE.as_secs_f32()).min(1.);
+                // Too far to travel: it lands at once, over no rows between.
+                let t = if glide_travels(from, bounds) {
+                    (elapsed.as_secs_f32() / BASE.as_secs_f32()).min(1.)
+                } else {
+                    1.
+                };
                 if t >= 1. {
                     // Drawn where it lands once more; the item draws its own from the next frame.
                     st.from = None;
@@ -939,6 +977,25 @@ mod tests {
         assert!(ease_in(0.5) < 0.5);
         // A drawer is still ahead of linear, but leaves more of its slide to be seen.
         assert!(ease_out_soft(0.2) > 0.2 && ease_out_soft(0.2) < ease_out(0.2));
+    }
+
+    #[test]
+    fn a_highlight_travels_nearby_and_lands_from_afar() {
+        use gpui::{point, size};
+        let row = |y: f32| Bounds::new(point(px(0.), px(y)), size(px(200.), px(32.)));
+        // The next rows down: it travels.
+        assert!(glide_travels(row(0.), row(34.)));
+        assert!(glide_travels(row(0.), row(128.)));
+        // From a favorite at the top to a folder deep in a drive's tree: it lands at once,
+        // over none of the rows between.
+        assert!(!glide_travels(row(0.), row(400.)));
+        assert!(!glide_travels(row(400.), row(0.)));
+        // A tile is taller, so it reaches further.
+        let tile = Bounds::new(point(px(0.), px(0.)), size(px(80.), px(56.)));
+        assert!(glide_travels(tile, row(200.)));
+        // Scrolled since it was drawn, the start follows the list.
+        let scrolled = glide_scrolled(row(100.), point(px(0.), px(0.)), point(px(0.), px(-60.)));
+        assert_eq!(scrolled.origin.y, px(40.));
     }
 
     #[test]

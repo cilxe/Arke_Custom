@@ -44,10 +44,10 @@ mod dll {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
-        CMF_EXPLORE, CMF_NORMAL, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, GCS_VERBW,
-        IContextMenu, IExecuteCommand, IExecuteCommand_Impl, IInitializeCommand,
-        IInitializeCommand_Impl, ILClone, ILFree, ILRemoveLastID, IShellExtInit, IShellFolder,
-        SHBindToParent, SHParseDisplayName,
+        CMF_NORMAL, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu,
+        IExecuteCommand, IExecuteCommand_Impl, IInitializeCommand, IInitializeCommand_Impl,
+        ILClone, ILFree, ILRemoveLastID, IShellExtInit, IShellFolder, SHBindToParent,
+        SHParseDisplayName,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreatePopupMenu, DestroyMenu, DispatchMessageW, HMENU, MSG, MWMO_INPUTAVAILABLE,
@@ -105,17 +105,12 @@ mod dll {
             verb: &PCWSTR,
             _bag: Ref<windows::Win32::System::Com::StructuredStorage::IPropertyBag>,
         ) -> windows::core::Result<()> {
-            // Only Arke's verb, ever: anything else naming this class is not ours to serve.
-            if verb.is_null() {
-                return Err(E_INVALIDARG.into());
-            }
-            // SAFETY: a NUL-terminated string that lives for the call.
-            let verb = unsafe { verb.to_string() }.unwrap_or_default();
-            if verb.eq_ignore_ascii_case(protocol::VERB) {
-                Ok(())
-            } else {
-                Err(E_INVALIDARG.into())
-            }
+            // Accept whatever command name the shell passes: this class serves one verb,
+            // and refusing here would only turn a shell spelling difference into a failed
+            // activation. The locks that matter are in `execute` and `serve` (Explorer
+            // only, the registered Arke only, a nonce-shaped parameter).
+            let _ = verb;
+            Ok(())
         }
     }
 
@@ -370,14 +365,17 @@ mod dll {
     /// and answer with its `HRESULT`. Any failure before the request is read simply closes
     /// the pipe; Arke's deadline turns that into its timeout message.
     fn serve(nonce: &str) {
-        let Some(arke_exe) = registered_arke_exe() else {
-            return;
-        };
+        // Every stop after connecting answers with its stage code (`protocol`), so Arke's
+        // toast can name the link that broke instead of a bare timeout. Stops before
+        // connecting can only be told by Arke's own codes.
         let name = wide(&protocol::pipe_name(nonce));
         // Arke creates the pipe before asking Explorer to run the verb, so it is there; the
         // wait only covers a busy instant.
         // SAFETY: name is a NUL-terminated UTF-16 string valid for the call.
         let _ = unsafe { WaitNamedPipeW(PCWSTR(name.as_ptr()), 5_000) };
+        // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: the server may identify this
+        // client (its process checks need no more), never impersonate Explorer.
+        const SQOS_IDENTIFICATION: u32 = 0x0010_0000 | 0x0001_0000;
         // SAFETY: name is NUL-terminated and valid for the call.
         let opened = unsafe {
             CreateFileW(
@@ -386,7 +384,7 @@ mod dll {
                 FILE_SHARE_MODE(0),
                 None,
                 OPEN_EXISTING,
-                FILE_FLAGS_AND_ATTRIBUTES(0),
+                FILE_FLAGS_AND_ATTRIBUTES(SQOS_IDENTIFICATION),
                 None,
             )
         };
@@ -394,33 +392,7 @@ mod dll {
             return;
         };
         let pipe = peer::OwnedHandle(handle);
-        // Whoever serves this pipe must be the registered Arke, in this session, as this user.
-        // The nonce alone is not proof: it travelled through the shell.
-        let mut server = 0u32;
-        // SAFETY: pipe.0 is a connected pipe handle; server is a valid out pointer.
-        let named = unsafe { GetNamedPipeServerProcessId(pipe.0, &raw mut server) }.is_ok();
-        if !named || !peer::is_expected_peer(server, &arke_exe) {
-            return;
-        }
-        let mut header = [0u8; protocol::HEADER_LEN];
-        if !read_exact(&pipe, &mut header) {
-            return;
-        }
-        let Some(characters) = Request::header_characters(&header) else {
-            return;
-        };
-        let Some(total) = Request::encoded_len(characters) else {
-            return;
-        };
-        let mut bytes = header.to_vec();
-        bytes.resize(total, 0);
-        if !read_exact(&pipe, &mut bytes[protocol::HEADER_LEN..]) {
-            return;
-        }
-        let Some(request) = Request::decode(&bytes) else {
-            return;
-        };
-        let result = pin_or_unpin(&request);
+        let result = serve_connected(&pipe);
         let mut written = 0u32;
         // SAFETY: the reply bytes are valid for the call; written is a valid out pointer.
         let _ = unsafe {
@@ -433,6 +405,41 @@ mod dll {
         };
         // SAFETY: pipe.0 is a valid pipe handle.
         let _ = unsafe { FlushFileBuffers(pipe.0) };
+    }
+
+    /// The exchange once the pipe is open: check who serves it, take the request, run it.
+    /// Returns the reply code: `0`, a native `HRESULT`, or a bridge-stage code.
+    fn serve_connected(pipe: &peer::OwnedHandle) -> i32 {
+        let Some(arke_exe) = registered_arke_exe() else {
+            return protocol::BRIDGE_NO_REGISTRATION;
+        };
+        // Whoever serves this pipe must be the registered Arke, in this session, as this user.
+        // The nonce alone is not proof: it travelled through the shell.
+        let mut server = 0u32;
+        // SAFETY: pipe.0 is a connected pipe handle; server is a valid out pointer.
+        let named = unsafe { GetNamedPipeServerProcessId(pipe.0, &raw mut server) }.is_ok();
+        if !named || !peer::is_expected_peer(server, &arke_exe) {
+            return protocol::BRIDGE_PEER;
+        }
+        let mut header = [0u8; protocol::HEADER_LEN];
+        if !read_exact(pipe, &mut header) {
+            return protocol::BRIDGE_REQUEST;
+        }
+        let Some(characters) = Request::header_characters(&header) else {
+            return protocol::BRIDGE_REQUEST;
+        };
+        let Some(total) = Request::encoded_len(characters) else {
+            return protocol::BRIDGE_REQUEST;
+        };
+        let mut bytes = header.to_vec();
+        bytes.resize(total, 0);
+        if !read_exact(pipe, &mut bytes[protocol::HEADER_LEN..]) {
+            return protocol::BRIDGE_REQUEST;
+        }
+        let Some(request) = Request::decode(&bytes) else {
+            return protocol::BRIDGE_REQUEST;
+        };
+        pin_or_unpin(&request)
     }
 
     /// Owned PIDLs, freed on drop.
@@ -475,8 +482,7 @@ mod dll {
     fn query_verb(menu: &IContextMenu, hmenu: HMENU) -> Result<Option<(String, usize)>, HRESULT> {
         // IDs start at 1, as Explorer's do; the return's code is one past the largest offset.
         // SAFETY: hmenu is a live popup menu; the ID range is the caller's to give.
-        let filled =
-            unsafe { menu.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXPLORE) };
+        let filled = unsafe { menu.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL) };
         if filled.is_err() {
             return Err(filled);
         }
@@ -532,7 +538,7 @@ mod dll {
             // MAKEINTRESOURCE: the low word is the command offset.
             lpVerb: PCSTR(offset as *const u8),
             lpVerbW: PCWSTR(offset as *const u16),
-            nShow: 0, // SW_HIDE
+            nShow: 1, // SW_SHOWNORMAL, as Explorer's own menu invocation passes
             ..Default::default()
         };
         // SAFETY: info is a fully initialized CMINVOKECOMMANDINFOEX with correct cbSize,

@@ -1,5 +1,5 @@
-//! The cards (General, Times, Attributes, where the space goes) and the rows and controls
-//! they are built from.
+//! The cards (General and Times in the two columns; Attributes, where the space goes and
+//! Details as full-width bands under them) and the rows and controls they are built from.
 
 use arke_core::dirsize::Category;
 use arke_core::filetype::FileKind;
@@ -24,6 +24,8 @@ use crate::theme::{self, UiFont as _};
 const LABEL_W: gpui::Pixels = px(100.);
 /// Width of the labels in the Details card, whose field names are longer.
 const DETAIL_LABEL_W: gpui::Pixels = px(160.);
+/// The same in its two-column layout, where each field has half the card.
+const DETAIL_CELL_LABEL_W: gpui::Pixels = px(118.);
 
 /// A row of a card, with the height it is drawn at (to size the window).
 struct CardRow {
@@ -33,23 +35,33 @@ struct CardRow {
 
 const ROW_H: f32 = 42.;
 
+/// `element` with a right-click menu to copy the field: its value, its name, or both.
+/// The left click is the element's own (a link still goes where it went); the right one
+/// only opens the menu. No Tab stop is added: a field is not a control.
+fn copyable_element(
+    element: AnyElement,
+    label: String,
+    value: String,
+    cx: &mut Context<Properties>,
+) -> AnyElement {
+    div()
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_field_menu(label.clone(), value.clone(), event.position, cx);
+            }),
+        )
+        .child(element)
+        .into_any_element()
+}
+
 impl CardRow {
-    /// The row with a right-click menu to copy the field: its value, its name, or both.
-    /// The left click is the row's own (a link still goes where it went); the right one
-    /// only opens the menu. No Tab stop is added: a field is not a control.
+    /// The row with [`copyable_element`]'s right-click copy menu.
     fn copyable(self, label: String, value: String, cx: &mut Context<Properties>) -> Self {
         let height = self.height;
         Self {
-            element: div()
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_field_menu(label.clone(), value.clone(), event.position, cx);
-                    }),
-                )
-                .child(self.element)
-                .into_any_element(),
+            element: copyable_element(self.element, label, value, cx),
             height,
         }
     }
@@ -103,6 +115,29 @@ fn wide(element: AnyElement, height: f32) -> CardRow {
             .into_any_element(),
         height: height.max(ROW_H),
     }
+}
+
+/// A labelled control inline in a strip row (the attributes card): the label beside its
+/// control, read with it as a [`field`] row's is, without the row's label column.
+fn mini_field(label: String, value: AnyElement) -> AnyElement {
+    let a11y = crate::a11y::active();
+    div()
+        .flex()
+        .items_center()
+        .gap(theme::s_12())
+        .when(a11y, |d| {
+            d.child(crate::a11y::label_scope(label.clone().into()))
+        })
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme::fs_13())
+                .text_color(theme::text_muted())
+                .child(label),
+        )
+        .child(value)
+        .when(a11y, |d| d.child(crate::a11y::end_label_scope()))
+        .into_any_element()
 }
 
 fn text_value(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
@@ -352,11 +387,14 @@ impl Properties {
                 rows.push(problem_text("props-app-error", e));
             }
         }
-        if let Some(target) = self.loaded.as_ref().and_then(|l| l.target.clone()) {
+        if let Some(loaded) = self.loaded.as_ref()
+            && let Some(target) = loaded.target.clone()
+        {
             rows.push(Self::target_row(
                 "props-target",
                 t!("props.shortcut_target").into_owned(),
                 target,
+                &loaded.target_args,
                 cx,
             ));
         }
@@ -367,20 +405,24 @@ impl Properties {
                 "props-link-target",
                 t!("col.link_target").into_owned(),
                 target,
+                "",
                 cx,
             ));
         }
         card(Icon::Info, t!("props.general").into_owned(), rows)
     }
 
-    /// A row naming where an item points; clicking it shows that place in a window.
+    /// A row naming where an item points, with the arguments a shortcut starts it with
+    /// after the path (shown and copied whole, as in File Explorer); clicking it shows
+    /// that place in a window.
     fn target_row(
         id: &'static str,
         label: String,
         target: std::path::PathBuf,
+        arguments: &str,
         cx: &mut Context<Self>,
     ) -> CardRow {
-        let shown = target.display().to_string();
+        let shown = crate::shell::shortcut_target_text(&target, arguments);
         let copy = (label.clone(), shown.clone());
         field(
             label,
@@ -514,23 +556,27 @@ impl Properties {
         (!rows.is_empty()).then(|| card(Icon::Clock, t!("props.times").into_owned(), rows))
     }
 
-    fn attribute_row(
+    fn attribute_check(
         &self,
         id: &'static str,
         label: String,
         bit: u32,
         cx: &mut Context<Self>,
-    ) -> CardRow {
+    ) -> AnyElement {
         let this = cx.entity().downgrade();
-        wide(
-            check_row(id, label, self.attribute(bit), move |_, _, cx| {
-                let _ = this.update(cx, |this, cx| this.toggle_attribute(bit, cx));
-            }),
-            ROW_H,
-        )
+        check_row(id, label, self.attribute(bit), move |_, _, cx| {
+            let _ = this.update(cx, |this, cx| this.toggle_attribute(bit, cx));
+        })
     }
 
-    fn checksum_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
+    /// The checksum as a labelled control at the right of the attributes strip, and
+    /// whether the hex is shown (it then takes a line of its own under the check boxes:
+    /// at the strip's full width it fits on one line, in a narrow window on two).
+    fn checksum_field(
+        &self,
+        two_columns: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, bool)> {
         self.single()
             .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())?;
         // Calculate, Cancel and Copy take turns on one focus handle, so the keyboard stays on the
@@ -557,7 +603,12 @@ impl Properties {
                 .into_any_element(),
             HashState::Done(hex) => {
                 let copy = hex.clone();
-                let (a, b) = hex.split_at(hex.len() / 2);
+                let shown = if two_columns {
+                    hex.clone()
+                } else {
+                    let (a, b) = hex.split_at(hex.len() / 2);
+                    format!("{a}\n{b}")
+                };
                 div()
                     .flex()
                     .items_center()
@@ -567,11 +618,10 @@ impl Properties {
                             .id("props-hash-value")
                             .debug_selector(|| "props-hash-value".to_owned())
                             .a11y_row_text(hex.clone().into())
-                            .flex_1()
                             .min_w_0()
                             .text_size(theme::fs_12())
                             .text_color(theme::text())
-                            .child(format!("{a}\n{b}")),
+                            .child(shown),
                     )
                     .child(button_on(
                         "props-hash-copy",
@@ -585,57 +635,61 @@ impl Properties {
             }
             HashState::Failed(error) => text_value("props-hash-error", error.clone()),
         };
-        let height = if matches!(self.hash, HashState::Done(_)) {
-            ROW_H + 24.
-        } else {
-            ROW_H
+        let field = mini_field("SHA-256".to_owned(), value);
+        // The raw hex, as the Copy button copies it, not the lines it is drawn in.
+        let field = match &self.hash {
+            HashState::Done(hex) => copyable_element(field, "SHA-256".to_owned(), hex.clone(), cx),
+            _ => field,
         };
-        let row = field("SHA-256".to_owned(), value, height);
-        // The raw hex, as the Copy button copies it, not the two lines it is drawn in.
-        Some(match &self.hash {
-            HashState::Done(hex) => row.copyable("SHA-256".to_owned(), hex.clone(), cx),
-            _ => row,
-        })
+        let done = matches!(self.hash, HashState::Done(_));
+        Some((div().ml_auto().child(field).into_any_element(), done))
     }
 
-    pub(super) fn security_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
-        let mut rows = vec![
-            self.attribute_row(
+    /// Attributes and security as a full-width strip under the two columns, not a card
+    /// of its own in one of them: the check boxes in a row, the checksum at its right,
+    /// wrapping under them when it is shown or the window is narrow. `two_columns` is the
+    /// two-column window, where the strip has the whole width for the hex.
+    pub(super) fn security_card(
+        &self,
+        two_columns: bool,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, f32) {
+        let mut strip = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(theme::s_24())
+            .gap_y(theme::s_8())
+            .child(self.attribute_check(
                 "props-readonly",
                 t!("props.read_only").into_owned(),
                 ATTR_READONLY,
                 cx,
-            ),
-            self.attribute_row(
+            ))
+            .child(self.attribute_check(
                 "props-hidden",
                 t!("props.hidden").into_owned(),
                 ATTR_HIDDEN,
                 cx,
-            ),
-        ];
+            ));
         if self.any_folder() && !self.is_drive() {
             let state = if self.recursive { Tri::On } else { Tri::Off };
             let this = cx.entity().downgrade();
-            rows.push(wide(
-                check_row(
-                    "props-recursive",
-                    t!("props.apply_inside").to_string(),
-                    state,
-                    move |want, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.recursive = want;
-                            cx.notify();
-                        });
-                    },
-                ),
-                ROW_H,
+            strip = strip.child(check_row(
+                "props-recursive",
+                t!("props.apply_inside").to_string(),
+                state,
+                move |want, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.recursive = want;
+                        cx.notify();
+                    });
+                },
             ));
         }
-        if let Some(e) = self.attr_error.as_ref() {
-            rows.push(problem_text("props-attr-error", e));
-        }
         if self.loaded.as_ref().is_some_and(|l| l.blocked) {
-            rows.push(field(
+            strip = strip.child(mini_field(
                 t!("props.downloaded").into_owned(),
                 button(
                     "props-unblock",
@@ -646,13 +700,22 @@ impl Properties {
                         this.unblock(cx);
                     }),
                 ),
-                ROW_H,
             ));
+        }
+        let checksum = self.checksum_field(two_columns, cx);
+        let done = checksum.as_ref().is_some_and(|(_, done)| *done);
+        if let Some((field, _)) = checksum {
+            strip = strip.child(field);
+        }
+        // The shown hex wraps under the check boxes, so the strip is two rows then.
+        let strip_h = if done { 2. * ROW_H } else { ROW_H };
+        let mut rows = vec![wide(strip.into_any_element(), strip_h)];
+        if let Some(e) = self.attr_error.as_ref() {
+            rows.push(problem_text("props-attr-error", e));
         }
         if let Some(e) = self.unblock_error.as_ref() {
             rows.push(problem_text("props-unblock-error", e));
         }
-        rows.extend(self.checksum_row(cx));
         card(Icon::Settings, t!("props.attributes").into_owned(), rows)
     }
 
@@ -660,9 +723,14 @@ impl Properties {
         clippy::too_many_lines,
         reason = "one card: bar, legend and folder rows"
     )]
-    pub(super) fn space_card(&self) -> Option<(AnyElement, f32)> {
+    /// Where the space goes. `full_width` is the card under the two columns (the usual
+    /// place when there is a Times card): the legend then fits about four to a line and
+    /// the biggest folders stand side by side in one row, so the card is a band like
+    /// the attributes strip instead of a tall column of its own. In a column (several
+    /// items, no Times card) and in a narrow window they stack as before.
+    pub(super) fn space_card(&self, full_width: bool) -> Option<(AnyElement, f32)> {
         let Some(view) = self.space_view() else {
-            return self.space_card_counting();
+            return self.space_card_counting(full_width);
         };
         let total = view.total.max(1) as f32;
         let mut bar = div()
@@ -709,7 +777,8 @@ impl Properties {
                     .child(div().text_color(theme::text()).child(format_size(*bytes))),
             );
         }
-        let lines = view.categories.len().div_ceil(2).max(1) as f32;
+        let per_line = if full_width { 4 } else { 2 };
+        let lines = view.categories.len().div_ceil(per_line).max(1) as f32;
         // The bar and its legend are one stop for the keyboard, read as the whole split: a screen
         // reader user can't see the bar, and nothing in it was reachable (#1843).
         let categories = view.categories.clone();
@@ -737,14 +806,19 @@ impl Properties {
             height: 40. + lines * 20.,
         }];
         let biggest = view.largest.first().map_or(1, |(_, b)| (*b).max(1)) as f32;
+        let mut folders: Vec<AnyElement> = Vec::new();
         for (ix, (name, bytes)) in view.largest.iter().enumerate() {
             // Each folder is a stop of its own, read as "name, size".
             let spoken = format!("{name}, {}", format_size(*bytes));
-            rows.push(CardRow {
-                element: div()
+            folders.push(
+                div()
                     .id(("props-space-folder", ix))
                     .a11y(gpui::Role::ListItem, spoken)
                     .key_stop()
+                    .when(full_width, |d| d.flex_1().min_w_0())
+                    .when(full_width && ix > 0, |d| {
+                        d.border_l_1().border_color(theme::line())
+                    })
                     .px(theme::s_16())
                     .py(theme::s_8())
                     .flex()
@@ -793,8 +867,24 @@ impl Properties {
                             ),
                     )
                     .into_any_element(),
+            );
+        }
+        if full_width {
+            if !folders.is_empty() {
+                rows.push(CardRow {
+                    element: div()
+                        .flex()
+                        .items_stretch()
+                        .children(folders)
+                        .into_any_element(),
+                    height: 44.,
+                });
+            }
+        } else {
+            rows.extend(folders.into_iter().map(|element| CardRow {
+                element,
                 height: 44.,
-            });
+            }));
         }
         Some(card(Icon::Sort, t!("props.space").into_owned(), rows))
     }
@@ -802,7 +892,7 @@ impl Properties {
     /// The space card while nothing is counted yet (a drive's file table answers all at once):
     /// there from the start, an empty bar and the rows the folders will fill, so the window
     /// doesn't change its layout when the numbers come.
-    fn space_card_counting(&self) -> Option<(AnyElement, f32)> {
+    fn space_card_counting(&self, full_width: bool) -> Option<(AnyElement, f32)> {
         if !self.any_folder() || !matches!(self.counting, Counting::Running) {
             return None;
         }
@@ -835,16 +925,27 @@ impl Properties {
                         .text_color(theme::text_muted())
                         .child(t!("props.calculating").into_owned()),
                 )
-                // The legend's usual lines (`space_card`: 20 px each).
+                // The legend's usual lines (`space_card`: 20 px each; fewer of them
+                // at the full width).
                 .child(placeholder(8., 0.7))
-                .child(placeholder(8., 0.5))
+                .when(!full_width, |d| d.child(placeholder(8., 0.5)))
                 .into_any_element(),
-            height: 40. + 3. * 20.,
+            height: if full_width {
+                40. + 2. * 20.
+            } else {
+                40. + 3. * 20.
+            },
         }];
-        // The three biggest folders go here.
-        for width in [0.6, 0.45, 0.3] {
-            rows.push(CardRow {
-                element: div()
+        // The three biggest folders go here, side by side at the full width.
+        let cells: Vec<AnyElement> = [0.6, 0.45, 0.3]
+            .into_iter()
+            .enumerate()
+            .map(|(ix, width)| {
+                div()
+                    .when(full_width, |d| d.flex_1().min_w_0())
+                    .when(full_width && ix > 0, |d| {
+                        d.border_l_1().border_color(theme::line())
+                    })
                     .px(theme::s_16())
                     .py(theme::s_8())
                     .flex()
@@ -854,9 +955,19 @@ impl Properties {
                     .h(px(44.))
                     .child(placeholder(8., width))
                     .child(placeholder(3., 1.))
-                    .into_any_element(),
+                    .into_any_element()
+            })
+            .collect();
+        if full_width {
+            rows.push(CardRow {
+                element: div().flex().children(cells).into_any_element(),
                 height: 44.,
             });
+        } else {
+            rows.extend(cells.into_iter().map(|element| CardRow {
+                element,
+                height: 44.,
+            }));
         }
         Some(card(Icon::Sort, t!("props.space").into_owned(), rows))
     }
@@ -864,10 +975,17 @@ impl Properties {
 
 impl Properties {
     /// The Details card, under the grid and as wide as it: the file's full details
-    /// grouped as the system lists them, read-only. `None` when the item shown has no
-    /// such card (several items, a folder, a drive, an archive, a shortcut, a cloud
-    /// placeholder, a remote path).
-    pub(super) fn details_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+    /// grouped as the system lists them, read-only. In a wide window (`two_columns`)
+    /// the fields stand two to a row, so the card is about half as tall; a field whose
+    /// value or name is long keeps a row of its own across the card, and a group
+    /// heading always does. A narrow window keeps one field to a row. `None` when the
+    /// item shown has no such card (several items, a folder, a drive, an archive, a
+    /// shortcut, a cloud placeholder, a remote path).
+    pub(super) fn details_card(
+        &self,
+        two_columns: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, f32)> {
         let rows = match self.details.as_ref()? {
             DetailsState::Loading => vec![wide(
                 div()
@@ -892,6 +1010,48 @@ impl Properties {
                 ROW_H,
             )],
             DetailsState::Ready(groups) => {
+                // One field, at the width it will be drawn: half the card when paired,
+                // the whole card otherwise. The height is the height it is drawn at,
+                // near enough to size the window: a long value (and a long name) wraps
+                // to more lines.
+                fn detail_field(
+                    ix: usize,
+                    name: &str,
+                    value: &str,
+                    paired: bool,
+                    two_columns: bool,
+                    cx: &mut Context<Properties>,
+                ) -> CardRow {
+                    let (value_chars, name_chars) = if paired { (26, 17) } else { (42, 24) };
+                    let lines = (value.chars().count().div_ceil(value_chars))
+                        .max(name.chars().count().div_ceil(name_chars))
+                        .max(1);
+                    let height = ROW_H + (lines - 1) as f32 * 18.;
+                    let label_w = if two_columns {
+                        DETAIL_CELL_LABEL_W
+                    } else {
+                        DETAIL_LABEL_W
+                    };
+                    let shown = div()
+                        .id(("props-detail", ix))
+                        .debug_selector(move || format!("props-detail-{ix}"))
+                        .a11y_row_text(value.to_owned().into())
+                        .min_w_0()
+                        .text_size(theme::fs_13())
+                        .text_color(theme::text())
+                        .child(value.to_owned())
+                        .into_any_element();
+                    field_w(name.to_owned(), shown, height, label_w).copyable(
+                        name.to_owned(),
+                        value.to_owned(),
+                        cx,
+                    )
+                }
+                // Too long for half the card: it would wrap past two lines there and
+                // leave the field beside it standing in blank.
+                let long = |name: &str, value: &str| {
+                    value.chars().count() > 52 || name.chars().count() > 34
+                };
                 let mut rows = Vec::new();
                 let mut ix = 0usize;
                 for group in groups {
@@ -909,30 +1069,49 @@ impl Properties {
                             height: 34.,
                         });
                     }
-                    for row in &group.rows {
-                        // The height it is drawn at, near enough to size the window: a
-                        // long value (and a long name) wraps to more lines.
-                        let lines = (row.value.chars().count().div_ceil(42))
-                            .max(row.name.chars().count().div_ceil(24))
-                            .max(1);
-                        let height = ROW_H + (lines - 1) as f32 * 18.;
-                        let value = div()
-                            .id(("props-detail", ix))
-                            .debug_selector(move || format!("props-detail-{ix}"))
-                            .a11y_row_text(row.value.clone().into())
-                            .min_w_0()
-                            .text_size(theme::fs_13())
-                            .text_color(theme::text())
-                            .child(row.value.clone())
-                            .into_any_element();
-                        rows.push(
-                            field_w(row.name.clone(), value, height, DETAIL_LABEL_W).copyable(
-                                row.name.clone(),
-                                row.value.clone(),
+                    let mut at = 0;
+                    while at < group.rows.len() {
+                        let row = &group.rows[at];
+                        let next = group.rows.get(at + 1);
+                        if two_columns
+                            && !long(&row.name, &row.value)
+                            && next.is_some_and(|next| !long(&next.name, &next.value))
+                        {
+                            let next = next.expect("checked above");
+                            let left = detail_field(ix, &row.name, &row.value, true, true, cx);
+                            let right =
+                                detail_field(ix + 1, &next.name, &next.value, true, true, cx);
+                            let height = left.height.max(right.height);
+                            rows.push(CardRow {
+                                element: div()
+                                    .flex()
+                                    .items_stretch()
+                                    .child(div().flex_1().min_w_0().child(left.element))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .border_l_1()
+                                            .border_color(theme::line())
+                                            .child(right.element),
+                                    )
+                                    .into_any_element(),
+                                height,
+                            });
+                            ix += 2;
+                            at += 2;
+                        } else {
+                            rows.push(detail_field(
+                                ix,
+                                &row.name,
+                                &row.value,
+                                false,
+                                two_columns,
                                 cx,
-                            ),
-                        );
-                        ix += 1;
+                            ));
+                            ix += 1;
+                            at += 1;
+                        }
                     }
                 }
                 rows

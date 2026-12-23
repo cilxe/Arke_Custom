@@ -995,6 +995,46 @@ impl PreviewPane {
                 if !preview.entry.is_dir_like() {
                     detail = format!("{detail} · {}", format_size(preview.entry.size));
                 }
+                // A PE file's version information under the icon, as the pane lists it among
+                // its details; the stage has no details list of its own.
+                if let Some(version) = self.version_block(true) {
+                    return div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(theme::s_8())
+                        .px(theme::s_24())
+                        .child(
+                            div()
+                                .mb(theme::s_8())
+                                .child(preview_icon(preview, theme::icon_hero())),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::fs_15())
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("preview.no_preview").into_owned()),
+                        )
+                        .child(
+                            div()
+                                .max_w(theme::tooltip_max_w())
+                                .text_center()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text_subtle_raised())
+                                .child(detail),
+                        )
+                        .child(
+                            div()
+                                .mt(theme::s_12())
+                                .w_full()
+                                .max_w(crate::theme::scaled_px(480.))
+                                .child(version),
+                        )
+                        .child(div().mt(theme::s_12()).child(open()))
+                        .into_any_element();
+                }
                 return look_empty(
                     preview_icon(preview, theme::icon_hero()),
                     Some(detail.into()),

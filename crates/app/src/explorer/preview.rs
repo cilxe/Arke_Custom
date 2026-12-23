@@ -26,7 +26,10 @@
 //!   Office or preview handlers.
 //! - Anything else: large icon and details. The icon is the list's for it, as in File Explorer
 //!   (#1138): a program's own, or Windows' for a type Arke has no icon for, asked of the shared
-//!   media cache at the preview's size.
+//!   media cache at the preview's size. A PE file (`.exe`, `.dll`, ...) on Windows also lists
+//!   its version information (file version, product name, original filename, ...) in the
+//!   details, read in the background from the same property-system details as the Properties
+//!   window's Details card (`preview/load.rs`).
 //!
 //! Quick Look is a card over the dimmed window, sized from the window: a title bar (name, details,
 //! Open, Open with, Close), the content on a stage (images and PDF pages edge to edge, text like an
@@ -261,6 +264,49 @@ pub(crate) struct GzipInner {
     pub(crate) name: String,
     /// Uncompressed size, when it can be told
     pub(crate) size: Option<u64>,
+}
+
+/// A PE file's version information, as Windows' property system reports it (the fields of
+/// the Properties window's Details card that come from the version resource). Each field is
+/// `None` when the file's version resource doesn't carry it; a file with none of them shows
+/// no extra detail rows. Windows only: elsewhere nothing reads this.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VersionInfo {
+    /// `System.FileVersion` ("1.2.3.4")
+    pub(crate) file_version: Option<String>,
+    /// `System.Software.ProductName`
+    pub(crate) product_name: Option<String>,
+    /// `System.Software.ProductVersion`
+    pub(crate) product_version: Option<String>,
+    /// `System.Company`
+    pub(crate) company: Option<String>,
+    /// `System.OriginalFileName`: the name the file was built with, before any rename
+    pub(crate) original_filename: Option<String>,
+}
+
+impl VersionInfo {
+    /// The detail rows it adds, in the order they are shown; a field the file doesn't carry
+    /// adds no row.
+    pub(crate) fn rows(&self) -> Vec<(String, String)> {
+        [
+            ("preview.file_version", &self.file_version),
+            ("preview.product_name", &self.product_name),
+            ("preview.product_version", &self.product_version),
+            ("preview.company", &self.company),
+            ("preview.original_filename", &self.original_filename),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| value.as_ref().map(|v| (t!(label).into_owned(), v.clone())))
+        .collect()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.file_version.is_none()
+            && self.product_name.is_none()
+            && self.product_version.is_none()
+            && self.company.is_none()
+            && self.original_filename.is_none()
+    }
 }
 
 pub(crate) struct Preview {
@@ -690,6 +736,9 @@ impl Explorer {
                 generation,
                 details,
             } => p.handle_preview_media(generation, details, cx),
+            AppEvent::PreviewVersion { generation, info } => {
+                p.handle_preview_version(generation, info, cx);
+            }
             AppEvent::PreviewImages { generation, images } => {
                 p.handle_preview_images(generation, images, cx);
             }

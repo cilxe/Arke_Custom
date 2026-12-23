@@ -30,6 +30,39 @@ pub const DLL_FILE_NAME: &str = "arke_start_pin.dll";
 /// whether the registration is its own and current.
 pub const ARKE_EXE_VALUE: &str = "ArkeExe";
 
+/// Reply codes for the bridge's own stages, in `FACILITY_ITF` space so they can never be
+/// mistaken for a native handler `HRESULT`: the DLL answers with one of these when it stops
+/// before (or instead of) running the native handler, and Arke reports it as a bridge
+/// failure at that stage rather than "Windows would not pin this".
+pub const BRIDGE_NO_REGISTRATION: i32 = 0x8004_1001_u32.cast_signed();
+/// The DLL could not open Arke's pipe.
+pub const BRIDGE_NO_PIPE: i32 = 0x8004_1002_u32.cast_signed();
+/// Whoever served the pipe was not the registered Arke.
+pub const BRIDGE_PEER: i32 = 0x8004_1003_u32.cast_signed();
+/// The request could not be read or did not decode.
+pub const BRIDGE_REQUEST: i32 = 0x8004_1004_u32.cast_signed();
+
+/// Whether a reply code is one of the bridge-stage codes above.
+#[must_use]
+pub const fn is_bridge_stage(code: i32) -> bool {
+    matches!(
+        code,
+        BRIDGE_NO_REGISTRATION | BRIDGE_NO_PIPE | BRIDGE_PEER | BRIDGE_REQUEST
+    )
+}
+
+/// A bridge-stage code's name, for the log.
+#[must_use]
+pub const fn bridge_stage_name(code: i32) -> &'static str {
+    match code {
+        BRIDGE_NO_REGISTRATION => "no registration readable inside Explorer",
+        BRIDGE_NO_PIPE => "could not open Arke's pipe from inside Explorer",
+        BRIDGE_PEER => "the pipe's server was not the registered Arke",
+        BRIDGE_REQUEST => "the request did not arrive intact",
+        _ => "an unknown bridge stage",
+    }
+}
+
 /// The request format's version.
 const VERSION: u32 = 1;
 /// Header bytes: version, pin flag, character count, each a little-endian `u32`.

@@ -293,6 +293,8 @@ pub(crate) struct Previewer {
     pub(super) pdf_cache: PdfCache,
     /// The previewed video's or audio file's details, and the read they came from.
     pub(super) media: Option<(u64, arke_core::media_info::MediaDetails)>,
+    /// The previewed PE file's version information, and the read it came from.
+    pub(super) version: Option<(u64, super::VersionInfo)>,
     /// The video Quick Look plays (#37), its sound, and the change to the sound about to be
     /// written to the settings.
     pub(super) video: Option<super::video::VideoView>,
@@ -341,6 +343,7 @@ impl Previewer {
             zoom: Zoom::default(),
             pdf_cache: PdfCache,
             media: None,
+            version: None,
             video: None,
             sound: super::video::Sound::default(),
             sound_save: None,
@@ -777,6 +780,65 @@ impl PreviewPane {
             .into_any_element()
     }
 
+    /// A PE file's version rows on their own, in [`pane_info`](Self::pane_info)'s style, for
+    /// Quick Look's empty stage (the pane lists them among the other details instead).
+    /// `None` until the read lands, and for a file without version information.
+    pub(super) fn version_block(&self, raised: bool) -> Option<AnyElement> {
+        let rows = self.version_shown()?.rows();
+        if rows.is_empty() {
+            return None;
+        }
+        let subtle = if raised {
+            theme::text_subtle_raised()
+        } else {
+            theme::text_subtle()
+        };
+        let label_w = detail_label_w(rows.iter().map(|(key, _)| key.as_str()));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .text_size(theme::fs_12())
+                .gap(theme::s_6())
+                .children(rows.into_iter().enumerate().map(|(ix, (key, value))| {
+                    let spoken = crate::a11y::active().then(|| format!("{key}: {value}"));
+                    let icon = detail_icon(&key);
+                    div()
+                        .id(("ql-version-row", ix))
+                        .debug_selector(move || format!("ql-version-value-{ix}"))
+                        .when_some(spoken, |d, spoken| d.a11y_text(move || spoken))
+                        .flex()
+                        .items_start()
+                        .gap(theme::s_12())
+                        .child(
+                            div()
+                                .w(label_w)
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(theme::s_6())
+                                .text_color(subtle)
+                                .children(icon.map(|icon| {
+                                    gpui::svg()
+                                        .path(icon.path())
+                                        .size(crate::theme::scaled_px(14.))
+                                        .flex_none()
+                                        .text_color(subtle)
+                                }))
+                                .child(div().flex_1().min_w_0().child(key)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(theme::text_muted())
+                                .child(value),
+                        )
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// "Calculate" in the size row (#991): works out the folder's size on a click. Underlined at
     /// rest too, or among plain values it would read as one.
     fn calculate_link(value: gpui::Div, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -874,6 +936,10 @@ impl PreviewPane {
                     arke_core::media_info::format_frame_rate(rate),
                 ));
             }
+        }
+        // A PE file's version information, as the Properties window's Details card has it.
+        if let Some(version) = self.version_shown() {
+            rows.extend(version.rows());
         }
         if let PreviewBody::Gzip(inner)
         | PreviewBody::Text {
@@ -1920,6 +1986,11 @@ pub(super) fn detail_icon(key: &str) -> Option<crate::assets::Icon> {
         ("preview.encoding", Icon::Font),
         ("preview.gzip_name", Icon::FtArchive),
         ("preview.gzip_size", Icon::Zip),
+        ("preview.file_version", Icon::Info),
+        ("preview.product_name", Icon::Window),
+        ("preview.product_version", Icon::Update),
+        ("preview.company", Icon::Globe),
+        ("preview.original_filename", Icon::Rename),
         ("preview.pages", Icon::PageLine),
         ("preview.sheets", Icon::FtSheet),
         ("preview.slides", Icon::FtSlides),

@@ -121,22 +121,39 @@ impl Recall {
     /// `entry` as the next menu is to know it.
     fn place(&self, entry: &MenuEntry, apart: bool) -> Option<Place> {
         let (text, submenu) = self.name_of(entry)?;
-        let (label, access, enabled, icon) = match entry {
-            MenuEntry::Item(item) => (&item.label, item.access, item.enabled, &item.icon),
+        let (label, access, enabled, icon, verb) = match entry {
+            MenuEntry::Item(item) => (
+                &item.label,
+                item.access,
+                item.enabled,
+                &item.icon,
+                item.verb.as_deref(),
+            ),
             MenuEntry::Submenu {
                 label,
                 access,
                 enabled,
                 icon,
                 ..
-            } => (label, *access, *enabled, icon),
+            } => (label, *access, *enabled, icon, None),
             MenuEntry::Actions(_) | MenuEntry::Separator => return None,
         };
         // Where the key is in the label doesn't hold once something was cut out of it.
         let as_is = text == label.trim();
+        // Windows' "Pin to Start" / "Unpin from Start" alone keep their label in full
+        // ([`Row::label`]): in Chinese it quotes the Start screen's name
+        // (固定到“开始”屏幕, 从“开始”屏幕取消固定), which `name_of` cuts out as it would a
+        // file's name, and the next menu then drew 固定到“…”屏幕 until the real row was read.
+        // The quoted word there is Windows' own, the same for every item, so keeping it
+        // keeps no name of a file; any other item's quoted part may be one, and stays cut.
+        let full = verb
+            .is_some_and(|verb| crate::start_pin::verb_pin(verb).is_some())
+            .then(|| label.trim().to_owned())
+            .filter(|full| *full != text && menu_rows::is_text(full));
         menu_rows::is_text(&text).then(|| {
             Place::Row(Row {
                 text,
+                label: full,
                 submenu,
                 enabled,
                 access: access.filter(|access| as_is || access.at.is_none()),
@@ -338,10 +355,12 @@ fn as_it_was(ix: usize, place: &Place) -> MenuEntry {
         return MenuEntry::Separator;
     };
     let icon = row.icon.clone().map(MenuIcon::new);
+    // Known and pinned by `text`; drawn by its full label where one is kept, so "Pin to
+    // Start" doesn't say 固定到“…”屏幕 until it is read ([`Row::label`]).
     let pin = Some(row.text.clone());
     if row.submenu {
         return MenuEntry::Submenu {
-            label: row.text.clone().into(),
+            label: row.shown().to_owned().into(),
             access: row.access,
             enabled: row.enabled,
             icon,
@@ -358,7 +377,7 @@ fn as_it_was(ix: usize, place: &Place) -> MenuEntry {
         access: row.access,
         icon,
         pin,
-        ..text_row(row.text.clone().into(), None, command, row.enabled)
+        ..text_row(row.shown().to_owned().into(), None, command, row.enabled)
     })
 }
 
@@ -709,6 +728,7 @@ mod tests {
             .map(|text| {
                 Place::Row(Row {
                     text: (*text).to_owned(),
+                    label: None,
                     submenu: false,
                     enabled: true,
                     access: None,
@@ -779,5 +799,69 @@ mod tests {
         let (unknown, _) = recall(&[]);
         let name = unknown.name_of(&read(1, "Git here"));
         assert_eq!(name, Some(("… here".to_owned(), false)));
+    }
+
+    /// A Windows menu row as read, with its verb and the pin key its label is known by.
+    fn read_verb(id: u32, label: &str, verb: &str) -> MenuEntry {
+        MenuEntry::Item(MenuItem {
+            access: Some(crate::shell::Access { key: 'P', at: None }),
+            pin: Some(menu_names::without_quoted(label)),
+            verb: Some(verb.to_owned()),
+            ..text_row(label.to_owned().into(), None, MenuCommand::Shell(id), true)
+        })
+    }
+
+    /// "Pin to Start" quotes the Start screen's name in Chinese, which is cut out of what
+    /// the row is known by as a file's name would be. Its label is kept in full, so the
+    /// next menu draws 固定到“开始”屏幕 at once, not 固定到“…”屏幕 until the row is read;
+    /// the same for unpinning. Another program's quoted part may be a file's name and
+    /// is not kept.
+    #[test]
+    fn pin_to_start_is_drawn_in_full_before_it_is_read() {
+        let (recall, _) = recall(&[]);
+        for (label, verb, known_by) in [
+            ("固定到“开始”屏幕", "pintostartscreen", "固定到“…”屏幕"),
+            (
+                "从“开始”屏幕取消固定",
+                "unpinfromstartscreen",
+                "从“…”屏幕取消固定",
+            ),
+        ] {
+            let place = recall.place(&read_verb(1, label, verb), false).unwrap();
+            let Place::Row(row) = &place else {
+                panic!("a row");
+            };
+            assert_eq!(row.text, known_by, "{label}");
+            assert_eq!(row.label.as_deref(), Some(label), "{label}");
+            let MenuEntry::Item(drawn) = as_it_was(0, &place) else {
+                panic!("an item");
+            };
+            assert_eq!(&*drawn.label, label);
+            assert_eq!(drawn.pin.as_deref(), Some(known_by));
+            assert_eq!(drawn.access.map(|a| a.key), Some('P'));
+        }
+        let other = recall
+            .place(&read_verb(2, "添加到“photos.zip”", "addtoarchive"), false)
+            .unwrap();
+        let Place::Row(row) = &other else {
+            panic!("a row");
+        };
+        assert_eq!(row.text, "添加到“…”");
+        assert_eq!(row.label, None, "a file's name is not kept");
+    }
+
+    /// A menu kept before the full label was: the row read takes its place as before,
+    /// and what is kept for the next menu has the label, so it is drawn in full then.
+    #[test]
+    fn a_kept_pin_row_learns_its_full_label() {
+        let (mut kept, mut rows) = recall(&["固定到“…”屏幕"]);
+        let entry = read_verb(1, "固定到“开始”屏幕", "pintostartscreen");
+        assert_eq!(kept.settle(&mut rows, vec![entry]), None);
+        assert_eq!(commands(&rows), [Some(MenuCommand::Shell(1))]);
+        let [Place::Row(row)] = kept.read.as_slice() else {
+            panic!("one row kept");
+        };
+        assert_eq!(row.text, "固定到“…”屏幕");
+        assert_eq!(row.label.as_deref(), Some("固定到“开始”屏幕"));
     }
 }

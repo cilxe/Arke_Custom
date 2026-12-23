@@ -602,6 +602,11 @@ pub(crate) enum AppEvent {
         generation: u64,
         details: arke_core::media_info::MediaDetails,
     },
+    /// A previewed PE file's version information (file version, product name, ...), Windows.
+    PreviewVersion {
+        generation: u64,
+        info: preview::VersionInfo,
+    },
     /// The pictures a previewed Markdown file shows from its folder (#554), by source as written.
     PreviewImages {
         generation: u64,

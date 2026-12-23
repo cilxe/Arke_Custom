@@ -54,6 +54,12 @@ const SAVE_AFTER: Duration = Duration::from_secs(2);
 pub(crate) struct Row {
     /// What it said, without names of files: what it is known by, too.
     pub(crate) text: String,
+    /// What it said in full, when that is not a name of a file and `text` cut part of it out:
+    /// Windows' "Pin to Start" in Chinese is 固定到“开始”屏幕, whose quoted “开始” is the Start
+    /// screen's name, not a file's, so `text` (固定到“…”屏幕) is only what it is known by and
+    /// this is what the next menu draws. Set for that row alone (`explorer/menu/recall.rs`):
+    /// for any other item what was cut out may be a file's name, which is not kept.
+    pub(crate) label: Option<String>,
     pub(crate) submenu: bool,
     pub(crate) enabled: bool,
     pub(crate) access: Option<Access>,
@@ -66,6 +72,12 @@ pub(crate) struct Row {
 impl Row {
     fn number(&self) -> u64 {
         number(&self.text, self.submenu)
+    }
+
+    /// What a menu draws for it before it is read again: its full label where one is kept,
+    /// else what it is known by.
+    pub(crate) fn shown(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.text)
     }
 }
 
@@ -253,6 +265,21 @@ pub(crate) fn known_items(of: impl Fn(&str) -> bool) -> Vec<Row> {
     rows
 }
 
+/// The full label kept for the item known by `text` ([`Row::label`]), if any: what a row drawn
+/// ahead of its source says instead of the `…` its key has where a quoted part was cut out.
+pub(crate) fn label_of(text: &str) -> Option<String> {
+    let memory = MEMORY.lock();
+    let found = memory
+        .kinds
+        .iter()
+        .flat_map(|(_, layout)| layout.rows())
+        .filter(|(_, row)| row.text == text)
+        .find_map(|(_, row)| row.label.clone())
+        .filter(|label| !label.contains('…'));
+    drop(memory);
+    found
+}
+
 /// The icon the item known by `text` had in the last menu with it.
 pub(crate) fn icon(text: &str) -> Option<Arc<RenderImage>> {
     let memory = MEMORY.lock();
@@ -419,6 +446,9 @@ struct SavedKind {
 #[derive(Serialize, Deserialize)]
 struct SavedRow {
     text: String,
+    /// [`Row::label`]; absent in files written before it was kept, and where there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
     submenu: bool,
     enabled: bool,
     access: Option<Access>,
@@ -458,6 +488,7 @@ fn to_text(kinds: &[(String, Layout)]) -> serde_json::Result<String> {
                     Place::Line => None,
                     Place::Row(row) => Some(SavedRow {
                         text: row.text.clone(),
+                        label: row.label.clone(),
                         submenu: row.submenu,
                         enabled: row.enabled,
                         access: row.access,
@@ -501,6 +532,9 @@ fn from_text(text: &[u8]) -> Option<Vec<(String, Layout)>> {
             access.at.is_none_or(in_text)
         }),
         icon: row.icon.and_then(|ix| icons.get(ix).cloned()),
+        label: row
+            .label
+            .filter(|label| is_text(label) && *label != row.text),
         text: row.text,
         submenu: row.submenu,
         enabled: row.enabled,
@@ -541,6 +575,7 @@ mod tests {
     fn row(text: &str) -> Place {
         Place::Row(Row {
             text: text.to_owned(),
+            label: None,
             submenu: false,
             enabled: true,
             access: None,
@@ -655,6 +690,9 @@ mod tests {
     fn the_file_comes_back_as_it_was() {
         let sign = Place::Row(Row {
             text: "Sign it".into(),
+            // A full label kept beside what the row is known by comes back too; a file
+            // written before there was one (below) reads with none.
+            label: Some("Sign it in full".into()),
             submenu: true,
             enabled: false,
             access: Some(Access {
@@ -682,6 +720,7 @@ mod tests {
             panic!("a row");
         };
         assert!(row.submenu && !row.enabled && row.apart);
+        assert_eq!(row.shown(), "Sign it in full");
         assert_eq!(row.access.map(|a| (a.key, a.at)), Some(('s', Some(0))));
         assert!(same(row.icon.as_ref().unwrap(), &icon(9)));
     }
@@ -705,5 +744,6 @@ mod tests {
             panic!("a row");
         };
         assert!(row.access.is_none() && row.icon.is_none());
+        assert!(row.label.is_none(), "no label was written down");
     }
 }

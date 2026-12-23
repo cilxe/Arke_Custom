@@ -310,9 +310,15 @@ fn row_of(entry: &MenuEntry, owner: Option<Owner>) -> Option<ShownRow> {
 }
 
 /// A pinned command's row, as the menu draws it ahead of its source: the last part of its key,
-/// with the icon it last had.
+/// or the full label kept for it where the key shortened a quoted part ("Pin to Start":
+/// 固定到“开始”屏幕, not 固定到“…”屏幕), with the icon it last had.
 fn pinned_row(key: &str) -> ShownRow {
-    let label = key.rsplit(" › ").next().unwrap_or(key).trim().to_owned();
+    let label = key.rsplit(" › ").next().unwrap_or(key).trim();
+    let label = if label.contains('…') {
+        crate::menu_rows::label_of(label).unwrap_or_else(|| label.to_owned())
+    } else {
+        label.to_owned()
+    };
     ShownRow {
         label: label.into(),
         access: None,
@@ -329,7 +335,7 @@ fn pinned_row(key: &str) -> ShownRow {
 /// An item of another program as it was the last time.
 fn item_row(row: &crate::menu_rows::Row) -> ShownRow {
     ShownRow {
-        label: row.text.clone().into(),
+        label: row.shown().to_owned().into(),
         access: row.access,
         glyph: None,
         image: row.icon.clone(),

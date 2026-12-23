@@ -1,5 +1,6 @@
 //! Drawing the window: the title bar, the item at the top with its quick actions, the cards
-//! in one or two columns, and the footer.
+//! (General and Times side by side in a wide window, the rest as full-width bands under
+//! them; one column in a narrow one), and the footer.
 
 use arke_core::filetype::FileKind;
 use gpui::{
@@ -31,41 +32,14 @@ impl Focusable for Properties {
     }
 }
 
-/// How much shorter the sides' difference must get before a card leaves its usual side, so a
-/// near tie doesn't move the cards around from one item to the next.
-const MIN_GAIN: f32 = 40.;
-
-/// In two columns the General card stands on the left and the Times card on the right; this says
-/// where the attributes and the space card go, as `(attributes on the left, space on the left)`.
-/// The usual place (the space card on the right, the attributes on the left with it, else on the
-/// right under the times) stays unless another gets the sides' heights at least [`MIN_GAIN`]
-/// closer, so the shorter side doesn't leave a blank below it. A card that isn't there doesn't
-/// count.
-fn balanced_sides(
-    general: f32,
-    time: f32,
-    security: Option<f32>,
-    space: Option<f32>,
-) -> (bool, bool) {
-    let apart = |(security_left, space_left): (bool, bool)| {
-        let (mut left, mut right) = (general, time);
-        for (height, on_left) in [(security, security_left), (space, space_left)] {
-            let height = height.unwrap_or(0.);
-            if on_left {
-                left += height;
-            } else {
-                right += height;
-            }
-        }
-        (left - right).abs()
-    };
-    let mut best = (space.is_some(), false);
-    for candidate in [(true, false), (false, false), (true, true), (false, true)] {
-        if apart(candidate) + MIN_GAIN <= apart(best) {
-            best = candidate;
-        }
-    }
-    best
+/// Whether the space card is a full-width band under the two columns. It is, when the
+/// window is wide and there is a Times card for the right column: General and Times
+/// then stand level enough, and the space card (like the attributes strip and the
+/// Details card) takes the whole width instead of leaving a blank under the shorter
+/// column. Without a Times card (several items) it takes the right column itself, so
+/// General doesn't stand alone; in a narrow window everything stacks in one column.
+fn space_full_width(columns: bool, has_time: bool) -> bool {
+    columns && has_time
 }
 
 fn action(
@@ -422,78 +396,62 @@ impl Render for Properties {
             let time = self.time_card(cx);
             // A drive has no attributes to set here, nor has anything in an archive.
             let settable = !self.is_drive() && !self.is_archived();
-            let security = settable.then(|| self.security_card(cx));
-            let space = self.space_card();
-            // Where the attributes and the space card go: in two columns, wherever the sides end
-            // up closest in height, so the shorter one doesn't leave a blank below it.
-            let (security_left, space_left) = if columns {
-                balanced_sides(
-                    general.1,
-                    time.as_ref().map_or(0., |t| t.1),
-                    security.as_ref().map(|s| s.1),
-                    space.as_ref().map(|s| s.1),
-                )
-            } else {
-                (true, false)
-            };
-            let mut left: Vec<(AnyElement, f32)> = vec![general];
-            let mut right: Vec<(AnyElement, f32)> = Vec::new();
-            right.extend(time);
-            for (card, to_left) in [(space, space_left), (security, security_left)] {
-                if to_left {
-                    left.extend(card);
-                } else {
-                    right.extend(card);
-                }
-            }
-            let stack = |cards: Vec<(AnyElement, f32)>| {
-                let height = cards.iter().map(|(_, h)| h).sum::<f32>();
-                let element = div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::s_12())
-                    .children(cards.into_iter().map(|(c, _)| c));
-                (element, height)
-            };
-            let (left, left_h) = stack(left);
-            let (right, right_h) = stack(right);
-            let grid = if columns {
-                estimate += left_h.max(right_h);
-                div()
+            let mut space = self.space_card(space_full_width(columns, time.is_some()));
+            let security = settable.then(|| self.security_card(columns, cx));
+            let details = self.details_card(columns, cx);
+            // General on the left, Times on the right (the space card there when there
+            // are no times); everything else is a full-width band under them, in the
+            // order space, attributes, details. No card is stacked into one column to
+            // fill it, so neither side leaves a blank the other has to match.
+            let (grid, grid_h, below) = if columns {
+                let right = time.or_else(|| space.take());
+                let grid_h = general.1.max(right.as_ref().map_or(0., |r| r.1));
+                let grid = div()
                     .flex()
                     .items_start()
                     .gap(theme::s_16())
                     .child(
-                        left.id("props-col-left")
+                        div()
+                            .id("props-col-left")
                             .debug_selector(|| "props-col-left".to_owned())
                             .flex_1()
-                            .min_w_0(),
+                            .min_w_0()
+                            .child(general.0),
                     )
-                    .when(right_h > 0., |d| {
+                    .when_some(right, |d, right| {
                         d.child(
-                            right
+                            div()
                                 .id("props-col-right")
                                 .debug_selector(|| "props-col-right".to_owned())
                                 .flex_1()
-                                .min_w_0(),
+                                .min_w_0()
+                                .child(right.0),
                         )
                     })
+                    .into_any_element();
+                let below: Vec<(AnyElement, f32)> =
+                    [space, security, details].into_iter().flatten().collect();
+                (grid, grid_h, below)
             } else {
-                estimate += left_h + right_h + if right_h > 0. { EST_GAP } else { 0. };
-                div()
+                // One column, in reading order.
+                let cards: Vec<(AnyElement, f32)> = [Some(general), time, space, security, details]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                let grid_h = cards.iter().map(|(_, h)| h).sum::<f32>()
+                    + EST_GAP * cards.len().saturating_sub(1) as f32;
+                let grid = div()
+                    .id("props-col-left")
+                    .debug_selector(|| "props-col-left".to_owned())
                     .flex()
                     .flex_col()
                     .gap(theme::s_12())
-                    .child(
-                        left.id("props-col-left")
-                            .debug_selector(|| "props-col-left".to_owned()),
-                    )
-                    .when(right_h > 0., |d| d.child(right))
+                    .children(cards.into_iter().map(|(card, _)| card))
+                    .into_any_element();
+                (grid, grid_h, Vec::new())
             };
-            // The Details card under the grid, as wide as it: its field names and
-            // values are the longest in the window.
-            let details = self.details_card(cx);
-            if let Some((_, height)) = &details {
+            estimate += grid_h;
+            for (_, height) in &below {
                 estimate += height + EST_GAP;
             }
             div()
@@ -502,7 +460,7 @@ impl Render for Properties {
                 .gap(theme::s_12())
                 .child(hero)
                 .child(grid)
-                .children(details.map(|(card, _)| card))
+                .children(below.into_iter().map(|(card, _)| card))
                 .into_any_element()
         } else {
             estimate += 120.;
@@ -570,33 +528,18 @@ impl Render for Properties {
 
 #[cfg(test)]
 mod tests {
-    use super::balanced_sides;
+    use super::space_full_width;
 
     #[test]
-    fn the_usual_sides_stay_when_they_are_level_enough() {
-        // A file: no space card, the attributes under the times.
-        assert_eq!(balanced_sides(250., 180., Some(180.), None), (false, false));
-        // A folder: the space card on the right, the attributes under General.
-        assert_eq!(
-            balanced_sides(250., 180., Some(180.), Some(300.)),
-            (true, false)
-        );
-    }
-
-    #[test]
-    fn a_much_taller_side_gives_a_card_to_the_other() {
-        // Tall attributes under General leave the right side short: the attributes go under the
-        // times and the space card to the left, which brings the sides within 40 of each other.
-        assert_eq!(
-            balanced_sides(200., 180., Some(400.), Some(100.)),
-            (false, true)
-        );
-        // A space card too tall for either side to match stays where it is.
-        assert_eq!(
-            balanced_sides(250., 180., Some(180.), Some(900.)),
-            (true, false)
-        );
-        // No cards to place: nothing moves.
-        assert_eq!(balanced_sides(200., 180., None, None), (false, false));
+    fn the_space_card_is_a_band_only_beside_a_times_card() {
+        // A folder in a wide window: General and Times side by side, the space card
+        // under them at the full width.
+        assert!(space_full_width(true, true));
+        // Several items have no Times card: the space card takes the right column, so
+        // General doesn't stand alone with a blank beside it.
+        assert!(!space_full_width(true, false));
+        // A narrow window stacks everything in one column either way.
+        assert!(!space_full_width(false, true));
+        assert!(!space_full_width(false, false));
     }
 }

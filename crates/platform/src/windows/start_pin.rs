@@ -31,8 +31,8 @@ use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateGuid, CoCreateInstance, CoInitializeEx,
-    CoUninitialize, IDispatch, IServiceProvider,
+    CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateGuid,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
@@ -65,20 +65,44 @@ pub enum FailureKind {
     Unsupported,
 }
 
-/// A failed pin: its kind, the full detail for the log, and the `HRESULT` the CLI exits with.
+/// A failed pin: its kind, the stage it failed at, the full detail for the log, and the
+/// `HRESULT` the CLI exits with. The stage and `HRESULT` also go into the toast as a short
+/// code ([`Failure::code`]), so a screenshot of a failure names the exact link in the chain
+/// that broke — the first real-PC failure could only be told as "registration", which
+/// covers everything from extracting the DLL to Explorer refusing the verb.
 #[derive(Clone, Debug)]
 pub struct Failure {
     /// Which of the three shapes it was.
     pub kind: FailureKind,
+    /// The stage that failed (`"TRIGGER"`, `"COM"`, `"PIPE"`, ...), for [`Failure::code`].
+    pub stage: &'static str,
     /// What exactly failed, for the log.
     pub detail: String,
     /// The `HRESULT` behind it.
     pub hresult: i32,
 }
 
+impl Failure {
+    /// The short diagnostic code for the toast: kind, stage and `HRESULT`, e.g.
+    /// `REG-TRIGGER-0x80070483`. No paths, nothing private.
+    #[must_use]
+    pub fn code(&self) -> String {
+        let kind = match self.kind {
+            FailureKind::Registration => "REG",
+            FailureKind::Timeout => "TIMEOUT",
+            FailureKind::Unsupported => "UNSUPPORTED",
+        };
+        format!(
+            "{kind}-{}-{:#010x}",
+            self.stage,
+            self.hresult.cast_unsigned()
+        )
+    }
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} (HRESULT {:#010x})", self.detail, self.hresult)
+        write!(f, "{} [{}]", self.detail, self.code())
     }
 }
 
@@ -86,16 +110,37 @@ impl std::error::Error for Failure {}
 
 impl Failure {
     fn registration(detail: String) -> Self {
+        Self::at("SETUP", detail)
+    }
+
+    /// A registration-shaped failure at a named stage, keeping the real `HRESULT` when
+    /// there is one instead of flattening everything to `E_ACCESSDENIED`.
+    fn at(stage: &'static str, detail: String) -> Self {
         Self {
             kind: FailureKind::Registration,
+            stage,
             detail,
             hresult: 0x8007_0005_u32.cast_signed(), // E_ACCESSDENIED
         }
     }
 
+    fn at_hresult(stage: &'static str, detail: String, hresult: i32) -> Self {
+        Self {
+            kind: FailureKind::Registration,
+            stage,
+            detail,
+            hresult,
+        }
+    }
+
     fn timeout(detail: String) -> Self {
+        Self::timeout_at("WAIT", detail)
+    }
+
+    fn timeout_at(stage: &'static str, detail: String) -> Self {
         Self {
             kind: FailureKind::Timeout,
+            stage,
             detail,
             hresult: 0x8007_05B4_u32.cast_signed(), // HRESULT_FROM_WIN32(ERROR_TIMEOUT)
         }
@@ -104,6 +149,7 @@ impl Failure {
     fn unsupported(detail: String, hresult: i32) -> Self {
         Self {
             kind: FailureKind::Unsupported,
+            stage: "NATIVE",
             detail,
             hresult,
         }
@@ -131,7 +177,7 @@ fn backup_store() -> Result<registration::FileBackup, Failure> {
         .map(|appdata| {
             registration::FileBackup(appdata.join("Arke").join(registration::BACKUP_FILE))
         })
-        .ok_or_else(|| Failure::registration("APPDATA is not set".into()))
+        .ok_or_else(|| Failure::at("BACKUP", "APPDATA is not set".into()))
 }
 
 fn hash_hex(bytes: &[u8]) -> String {
@@ -146,7 +192,7 @@ fn hash_hex(bytes: &[u8]) -> String {
 fn dll_path_for(dll: &[u8]) -> Result<PathBuf, Failure> {
     dll_root()
         .map(|root| root.join(hash_hex(dll)).join(protocol::DLL_FILE_NAME))
-        .ok_or_else(|| Failure::registration("LOCALAPPDATA is not set".into()))
+        .ok_or_else(|| Failure::at("EXTRACT", "LOCALAPPDATA is not set".into()))
 }
 
 /// Puts the DLL at `path` if it isn't there already, and checks what is there is byte for
@@ -210,9 +256,12 @@ fn associations_changed() {
 /// Makes the registration current for this exe and the embedded DLL, extracting and writing
 /// whatever is missing. Refuses (writing nothing) when another program holds a key Arke
 /// needs. The trigger only ever runs after this has succeeded.
-fn ensure_registered(dll: &[u8]) -> Result<(), Failure> {
+/// Returns whether this call wrote the registration (Explorer may need a moment, and a
+/// retry, before its association cache sees a verb written milliseconds ago).
+fn ensure_registered(dll: &[u8]) -> Result<bool, Failure> {
     if dll.is_empty() {
-        return Err(Failure::registration(
+        return Err(Failure::at(
+            "EXTRACT",
             "this build carries no Start-pin DLL".into(),
         ));
     }
@@ -227,10 +276,12 @@ fn ensure_registered(dll: &[u8]) -> Result<(), Failure> {
         )));
     }
     extract_dll(&dll_path, dll)?;
+    let mut wrote = false;
     if state != registration::State::Current {
         let store = backup_store()?;
         let written = registration::register(&UserRegistry, &store, &dll_path, &exe)
             .map_err(|e| Failure::registration(e.to_string()))?;
+        wrote = written;
         if written {
             associations_changed();
         }
@@ -243,7 +294,7 @@ fn ensure_registered(dll: &[u8]) -> Result<(), Failure> {
             )));
         }
     }
-    Ok(())
+    Ok(wrote)
 }
 
 /// Whether the registration names this exe (the uninstaller's question). Only reads.
@@ -315,7 +366,7 @@ pub fn follow(enabled: bool, dll: &[u8]) -> Result<(), Failure> {
         }
     });
     if registration::repair_on_startup(&state, named, &exe, registered_exists) {
-        ensure_registered(dll)
+        ensure_registered(dll).map(|_| ())
     } else {
         Ok(())
     }
@@ -386,7 +437,7 @@ impl Pipe {
     fn create(nonce: &str) -> Result<Self, Failure> {
         let sid = peer::own_user_sid()
             .filter(|sid| is_plain_sid(sid))
-            .ok_or_else(|| Failure::registration("reading this user's SID".into()))?;
+            .ok_or_else(|| Failure::at("PIPE", "reading this user's SID".into()))?;
         // The SID goes into SDDL text, so only a plain numeric SID may through (checked
         // above); the descriptor is protected, with full access for this user alone.
         let sddl = wide(&format!("D:P(A;;GA;;;{sid})"));
@@ -401,7 +452,13 @@ impl Pipe {
                 None,
             )
         }
-        .map_err(|e| Failure::registration(format!("the pipe's security descriptor: {e}")))?;
+        .map_err(|e| {
+            Failure::at_hresult(
+                "PIPE",
+                format!("the pipe's security descriptor: {e}"),
+                e.code().0,
+            )
+        })?;
         // SAFETY: the descriptor was allocated by the call above; freed on drop.
         let descriptor = unsafe { Owned::new(HLOCAL(descriptor.0)) };
         let attrs = SECURITY_ATTRIBUTES {
@@ -417,18 +474,23 @@ impl Pipe {
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
-                4096,
-                4096,
+                65536,
+                65536,
                 0,
                 Some(&raw const attrs),
             )
         };
         if handle.is_invalid() || handle == INVALID_HANDLE_VALUE {
-            return Err(Failure::registration("creating the Start-pin pipe".into()));
+            return Err(Failure::at_hresult(
+                "PIPE",
+                "creating the Start-pin pipe".into(),
+                windows::core::Error::from_thread().code().0,
+            ));
         }
         // SAFETY: CreateEventW returns a new handle that only this pipe holds.
-        let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
-            .map_err(|e| Failure::registration(format!("creating the pipe event: {e}")))?;
+        let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map_err(|e| {
+            Failure::at_hresult("PIPE", format!("creating the pipe event: {e}"), e.code().0)
+        })?;
         Ok(Self {
             handle: peer::OwnedHandle(handle),
             event: peer::OwnedHandle(event),
@@ -625,8 +687,9 @@ impl Drop for Apartment {
 /// Explorer's shell dispatch, reached through the desktop window: the one caller whose
 /// `ShellExecute` loads the bridge DLL into explorer.exe.
 fn explorer_dispatch() -> Result<IShellDispatch2, Failure> {
-    let failed =
-        |what: &str, err: windows::core::Error| Failure::registration(format!("{what}: {err}"));
+    let failed = |what: &str, err: windows::core::Error| {
+        Failure::at_hresult("DISPATCH", format!("{what}: {err}"), err.code().0)
+    };
     // SAFETY: plain COM call on this apartment thread.
     let windows: IShellWindows =
         unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }
@@ -709,6 +772,50 @@ fn nonce() -> Result<String, Failure> {
     Ok(text)
 }
 
+/// Checks the two links Explorer's trigger depends on, from this process, before asking
+/// Explorer: the association must resolve for the throwaway extension and verb, and COM
+/// must be able to create the bridge class (which loads the extracted DLL here, where a
+/// load failure reports its real `HRESULT` instead of vanishing inside Explorer). A
+/// failure here is the failure, named; Explorer being unable to do what this process just
+/// did is then the remaining, separately-coded possibility (`TRIGGER`).
+fn preflight() -> Result<(), Failure> {
+    use windows::Win32::UI::Shell::{
+        ASSOCF_NONE, ASSOCSTR_COMMAND, AssocQueryStringW, IExecuteCommand,
+    };
+    // What the shell association resolves the verb to, for the log either way.
+    let extension = wide(protocol::EXTENSION);
+    let verb = wide(protocol::VERB);
+    let mut len = 0u32;
+    // SAFETY: extension and verb are NUL-terminated; a null buffer only asks the length.
+    let asked = unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_COMMAND,
+            PCWSTR(extension.as_ptr()),
+            PCWSTR(verb.as_ptr()),
+            None,
+            &raw mut len,
+        )
+    };
+    log::info!(
+        "start-pin: association for {} verb {} resolves with {asked:?} (length {len})",
+        protocol::EXTENSION,
+        protocol::VERB
+    );
+    let class = windows::core::GUID::from_u128(protocol::CLSID_U128);
+    // SAFETY: plain COM call on this apartment thread; the object is dropped at once and
+    // its Execute is never called here (the DLL only serves inside Explorer).
+    let created: windows::core::Result<IExecuteCommand> =
+        unsafe { CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER) };
+    created.map(|_| ()).map_err(|e| {
+        Failure::at_hresult(
+            "COM",
+            format!("creating the Start-pin bridge class in this process: {e}"),
+            e.code().0,
+        )
+    })
+}
+
 /// Pins `path` to Start, or unpins it, through Explorer. `dll` is the embedded bridge DLL.
 /// Blocking, with a 15 s deadline; call from a background thread.
 pub fn invoke(path: &Path, pin: bool, dll: &[u8]) -> Result<(), Failure> {
@@ -720,12 +827,51 @@ pub fn invoke(path: &Path, pin: bool, dll: &[u8]) -> Result<(), Failure> {
         ));
     }
     // Registration first, verified current: only then may Explorer be asked to run the verb.
-    ensure_registered(dll)?;
+    let wrote_registration = ensure_registered(dll)?;
+    if wrote_registration {
+        // The registration was written milliseconds ago. Explorer resolves associations
+        // from a cache the change notification flushes asynchronously, so a trigger in
+        // the same instant can still meet "no association" for the throwaway extension
+        // (the first click on a fresh registration failed exactly there; a registration
+        // written at install time, as other bridges do, never races it). Give the
+        // notification a head start, and retry a refused trigger below.
+        std::thread::sleep(Duration::from_millis(600));
+    }
     let _apartment = Apartment::join();
+    preflight()?;
     let dispatch = explorer_dispatch()?;
-    let nonce = nonce()?;
-    let pipe = Pipe::create(&nonce)?;
-    let temp = TempRequest::create(&nonce)?;
+    // A refused trigger (nobody connected) is retried a few times with a fresh nonce,
+    // pipe and throwaway file: the association cache may still be catching up, and a
+    // retry costs nothing — no request was sent, so nothing can have been pinned twice.
+    // Once the DLL connects, the attempt is final either way.
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match attempt_once(&dispatch, path, pin, deadline) {
+            Ok(()) => return Ok(()),
+            Err((err, retryable)) => {
+                if !retryable || attempt >= 4 || Instant::now() >= deadline {
+                    return Err(err);
+                }
+                log::warn!("start-pin: trigger attempt {attempt} refused ({err}); retrying");
+                associations_changed();
+                std::thread::sleep(Duration::from_millis(800));
+            }
+        }
+    }
+}
+
+/// One trigger-and-exchange attempt. The `bool` says whether a refusal happened before
+/// the DLL connected, when retrying cannot double-apply anything.
+fn attempt_once(
+    dispatch: &IShellDispatch2,
+    path: &Path,
+    pin: bool,
+    deadline: Instant,
+) -> Result<(), (Failure, bool)> {
+    let nonce = nonce().map_err(|e| (e, false))?;
+    let pipe = Pipe::create(&nonce).map_err(|e| (e, false))?;
+    let temp = TempRequest::create(&nonce).map_err(|e| (e, false))?;
     // The accept is posted before the trigger, so the DLL always finds Arke listening.
     let connect = pipe.begin_connect();
     let file = BSTR::from(temp.0.to_string_lossy().as_ref());
@@ -742,16 +888,21 @@ pub fn invoke(path: &Path, pin: bool, dll: &[u8]) -> Result<(), Failure> {
     // A refused trigger with nobody connecting is a setup failure; the DLL may still have
     // connected despite the refusal, so give it a short grace either way.
     let connect_deadline = if triggered.is_err() {
-        deadline.min(Instant::now() + Duration::from_secs(3))
+        deadline.min(Instant::now() + Duration::from_millis(1200))
     } else {
         deadline
     };
     if let Err(err) = connect.connected(connect_deadline) {
         return Err(match triggered {
-            Err(trigger) => {
-                Failure::registration(format!("Explorer refused the Start-pin verb: {trigger}"))
-            }
-            Ok(()) => err,
+            Err(trigger) => (
+                Failure::at_hresult(
+                    "TRIGGER",
+                    format!("Explorer refused the Start-pin verb: {trigger}"),
+                    trigger.code().0,
+                ),
+                true,
+            ),
+            Ok(()) => (err, true),
         });
     }
     // Whoever connected must be this session's explorer.exe, as this user. The nonce and
@@ -760,31 +911,53 @@ pub fn invoke(path: &Path, pin: bool, dll: &[u8]) -> Result<(), Failure> {
     // SAFETY: the pipe is connected; client is a valid out pointer.
     let named = unsafe { GetNamedPipeClientProcessId(pipe.handle.0, &raw mut client) }.is_ok();
     if !named || !peer::is_expected_peer(client, &peer::explorer_image()) {
-        return Err(Failure::registration(format!(
-            "the Start-pin pipe's client (pid {client}) is not this session's Explorer"
-        )));
+        return Err((
+            Failure::at(
+                "PEER",
+                format!(
+                    "the Start-pin pipe's client (pid {client}) is not this session's Explorer"
+                ),
+            ),
+            false,
+        ));
     }
     let request = Request {
         pin,
         path: path.as_os_str().encode_wide().collect(),
     };
-    pipe.write_all(&request.encode(), deadline)?;
+    pipe.write_all(&request.encode(), deadline)
+        .map_err(|e| (e, false))?;
     let mut reply = [0u8; 4];
-    pipe.read_exact(&mut reply, deadline)?;
+    pipe.read_exact(&mut reply, deadline)
+        .map_err(|e| (e, false))?;
     let result = i32::from_le_bytes(reply);
     match result {
         0 => Ok(()),
-        code if code == Failure::timeout(String::new()).hresult => Err(Failure::timeout(format!(
-            "{} did not change state in time",
-            path.display()
-        ))),
-        code => Err(Failure::unsupported(
-            format!(
-                "Windows would not {} {}",
-                if pin { "pin" } else { "unpin" },
-                path.display()
+        code if code == Failure::timeout(String::new()).hresult => Err((
+            Failure::timeout(format!("{} did not change state in time", path.display())),
+            false,
+        )),
+        code if protocol::is_bridge_stage(code) => Err((
+            Failure::at_hresult(
+                "BRIDGE",
+                format!(
+                    "the bridge inside Explorer stopped at {}",
+                    protocol::bridge_stage_name(code)
+                ),
+                code,
             ),
-            code,
+            false,
+        )),
+        code => Err((
+            Failure::unsupported(
+                format!(
+                    "Windows would not {} {}",
+                    if pin { "pin" } else { "unpin" },
+                    path.display()
+                ),
+                code,
+            ),
+            false,
         )),
     }
 }

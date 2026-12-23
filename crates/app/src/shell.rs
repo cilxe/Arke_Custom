@@ -1834,6 +1834,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         self.shortcut_target(path)
             .map(|(target, folder)| (target, Some(folder)))
     }
+    /// The arguments a shortcut (`.lnk`) starts its target with, as stored in the link
+    /// (`IShellLink::GetArguments`), so Properties can show them after the target as File
+    /// Explorer does. `None` where there are none, they can't be read, or the system has no
+    /// such shortcuts. Background thread.
+    fn shortcut_arguments(&self, path: &Path) -> Option<String> {
+        let _ = path;
+        None
+    }
     /// Cloud files "Always keep on this device" / "Free up space", recursive for folders. The sync client does the
     /// actual download or eviction. Background thread.
     fn set_cloud_pin(&self, paths: &[PathBuf], pin: CloudPin) -> Result<(), ShellError> {
@@ -2232,6 +2240,23 @@ pub(crate) fn shortcut_path_named(
     path
 }
 
+/// A shortcut's target as Properties shows (and copies) it: the target path, then the
+/// arguments it is started with, as in File Explorer's shortcut Properties. With arguments
+/// a target holding a space is quoted, so the whole text is the command line as stored;
+/// without, the path stands alone as before. Pure.
+pub(crate) fn shortcut_target_text(target: &Path, arguments: &str) -> String {
+    let arguments = arguments.trim();
+    if arguments.is_empty() {
+        return target.display().to_string();
+    }
+    let target = target.display().to_string();
+    if target.contains(' ') && !target.starts_with('"') {
+        format!("\"{target}\" {arguments}")
+    } else {
+        format!("{target} {arguments}")
+    }
+}
+
 #[cfg(test)]
 mod direct_verb_tests {
     use super::*;
@@ -2246,6 +2271,23 @@ mod direct_verb_tests {
         assert_eq!(direct_verb_target(&[]), None);
         let two = [PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")];
         assert_eq!(direct_verb_target(&two), None);
+    }
+
+    /// A shortcut's target carries its arguments after it, quoted where the path needs it;
+    /// no arguments (or only blanks) leaves the path alone.
+    #[test]
+    fn a_shortcut_target_text_carries_its_arguments() {
+        let app = Path::new(r"D:\tools\app.exe");
+        assert_eq!(shortcut_target_text(app, ""), r"D:\tools\app.exe");
+        assert_eq!(shortcut_target_text(app, "  "), r"D:\tools\app.exe");
+        assert_eq!(
+            shortcut_target_text(app, r#"--flag "a b""#),
+            r#"D:\tools\app.exe --flag "a b""#
+        );
+        assert_eq!(
+            shortcut_target_text(Path::new(r"C:\Program Files\app\app.exe"), " --flag "),
+            r#""C:\Program Files\app\app.exe" --flag"#
+        );
     }
 
     /// A command the shell lacks (Choose another app, Change...) says so in words of its own, not

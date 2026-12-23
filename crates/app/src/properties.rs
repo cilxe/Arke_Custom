@@ -120,6 +120,8 @@ struct Loaded {
     unreadable: usize,
     details: FileDetails,
     target: Option<PathBuf>,
+    /// The arguments the shortcut starts its target with, shown after it (empty: none).
+    target_args: String,
     /// Where a symbolic link or junction points.
     link_target: Option<PathBuf>,
     app: Option<String>,

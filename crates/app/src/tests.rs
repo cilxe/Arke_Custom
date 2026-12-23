@@ -496,6 +496,8 @@ struct FakeShell {
     disk_free: Mutex<Vec<(PathBuf, (u64, u64))>>,
     /// Shortcut targets (path, whether it's a folder).
     shortcuts: Mutex<Vec<(PathBuf, PathBuf, bool)>>,
+    /// The arguments each shortcut starts its target with, where it has any.
+    shortcut_arguments: Mutex<Vec<(PathBuf, String)>>,
     /// While set, reading a shortcut waits for a message on it, or for its sender to go.
     shortcut_gate: Mutex<Option<flume::Receiver<()>>>,
     /// The shortcuts read so far, each as its read started.
@@ -1803,6 +1805,18 @@ impl Shell for FakeShell {
         let (target, folder) = self.shortcut_target(path)?;
         let recorded = !self.shortcuts_unrecorded.lock().iter().any(|p| p == path);
         Some((target, recorded.then_some(folder)))
+    }
+
+    fn shortcut_arguments(&self, path: &Path) -> Option<String> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "shortcut arguments read on the UI thread"
+        );
+        self.shortcut_arguments
+            .lock()
+            .iter()
+            .find(|(link, _)| link == path)
+            .map(|(_, arguments)| arguments.clone())
     }
 
     fn shell_drop_handlers(

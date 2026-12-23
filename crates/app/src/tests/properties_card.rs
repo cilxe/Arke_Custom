@@ -208,6 +208,21 @@ fn several_items_share_one_space_card(cx: &mut TestAppContext) {
     // The line under the title (the title itself is a heading).
     let lines = texts(cx);
     assert!(lines.iter().any(|t| t.starts_with("2 items")), "{lines:?}");
+    // Several items have no Times card: the space card takes the right column beside
+    // General, and the attributes strip stands under both columns.
+    cx.simulate_resize(size(px(760.), px(900.)));
+    cx.run_until_parked();
+    let left = cx.debug_bounds("props-col-left").expect("left column");
+    let right = cx.debug_bounds("props-col-right").expect("right column");
+    let bar = cx.debug_bounds("props-space-bar").expect("space card");
+    assert!(bar.left() >= right.left(), "space on the right: {bar:?}");
+    assert!(bar.size.width <= right.size.width, "in the column: {bar:?}");
+    let readonly = cx.debug_bounds("props-readonly").expect("attributes");
+    assert!(
+        readonly.top() > left.bottom() && readonly.top() > right.bottom(),
+        "the strip under both columns: {readonly:?}"
+    );
+    assert!(readonly.left() < right.left(), "from the left edge");
 }
 
 /// The checksum is only worked out when asked for, shown in full and copyable.
@@ -754,6 +769,15 @@ fn wide_windows_use_two_columns_and_narrow_ones_one(cx: &mut TestAppContext) {
         (left.size.width - right.size.width).abs() < px(1.),
         "equal columns"
     );
+    // The space card is a band under both columns, as wide as the two together, not
+    // stacked into one of them leaving a blank under the other.
+    let bar = cx.debug_bounds("props-space-bar").expect("space card");
+    assert!(
+        bar.size.width > left.size.width + right.size.width - px(80.),
+        "full width: {bar:?}"
+    );
+    assert!(bar.top() > left.bottom(), "under the columns: {bar:?}");
+    assert!(bar.top() > right.bottom(), "under the columns: {bar:?}");
 
     cx.simulate_resize(size(px(640.), px(520.)));
     cx.run_until_parked();
@@ -772,21 +796,46 @@ fn wide_windows_use_two_columns_and_narrow_ones_one(cx: &mut TestAppContext) {
     assert!(open.top() < hero.bottom() + px(40.));
 }
 
-/// Without a space card (a file) the attributes sit under the times, so the columns stay level.
+/// The attributes are a strip under the two columns (check boxes in a row, the checksum
+/// at its right), not a card stacked into the right column under the times, which left
+/// a blank under General.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_attributes_sit_under_the_times_when_there_is_no_space_card(cx: &mut TestAppContext) {
+fn the_attributes_are_a_strip_under_the_columns(cx: &mut TestAppContext) {
     let fs = file_fs();
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
     ready(cx, &view);
-    cx.simulate_resize(size(px(760.), px(520.)));
+    cx.simulate_resize(size(px(760.), px(900.)));
     cx.run_until_parked();
+    let left = cx.debug_bounds("props-col-left").expect("left column");
     let right = cx.debug_bounds("props-col-right").expect("right column");
     let modified = cx.debug_bounds("props-modified").expect("times");
     let readonly = cx.debug_bounds("props-readonly").expect("attributes");
-    assert!(readonly.left() >= right.left(), "on the right");
+    let hidden = cx.debug_bounds("props-hidden").expect("attributes");
+    let hash = cx.debug_bounds("props-hash").expect("checksum");
+    assert!(
+        readonly.top() > left.bottom() && readonly.top() > right.bottom(),
+        "under both columns: {readonly:?}"
+    );
     assert!(readonly.top() > modified.top(), "under the times");
+    assert!(readonly.left() < right.left(), "from the left edge");
+    assert!(
+        hidden.left() > readonly.right(),
+        "the check boxes in a row: {hidden:?}"
+    );
+    assert!(
+        (hidden.top() - readonly.top()).abs() < px(2.),
+        "on one line: {hidden:?} {readonly:?}"
+    );
+    assert!(
+        hash.left() > right.left(),
+        "the checksum at the right: {hash:?}"
+    );
+    assert!(
+        (hash.top() - readonly.top()).abs() < px(20.),
+        "on the strip's line: {hash:?} {readonly:?}"
+    );
 }
 
 mod placement {

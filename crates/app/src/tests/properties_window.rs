@@ -1133,6 +1133,15 @@ fn the_details_card_lists_fields_and_copies_them(cx: &mut TestAppContext) {
     wait_details(cx);
     assert_eq!(info(cx, "Title").as_deref(), Some("Quarterly report"));
     assert_eq!(info(cx, "Author").as_deref(), Some("Ada"));
+    // In a wide window the fields stand two to a row, so the card is not one long
+    // column under the grid.
+    let title = cx.debug_bounds("props-detail-0").expect("first field");
+    let author = cx.debug_bounds("props-detail-1").expect("second field");
+    assert!(author.left() > title.right(), "side by side: {author:?}");
+    assert!(
+        (author.top() - title.top()).abs() < gpui::px(2.),
+        "on one line: {author:?} {title:?}"
+    );
 
     right_click_drawn(cx, "props-detail-0");
     click_field_menu(cx, "props-copy-value");

@@ -3419,6 +3419,84 @@ fn jump_to_pinned_tab_goes_to_the_first_pinned_tab(cx: &mut TestAppContext) {
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (3, 0));
 }
 
+/// Custom feature: "jump to a pinned tab" also holds for a plain click in the sidebar (a
+/// favorite, a drive) and for a card on Home, which open in the tab in front rather than in
+/// a new tab: clicking the favorite of a pinned tab's folder goes to that tab instead of
+/// duplicating its folder here. A folder no pinned tab shows still opens here.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn jump_to_pinned_tab_holds_from_the_sidebar_and_home(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
+    // Pin b: it moves to the front. Tabs: b (pinned), a, c. b is also a sidebar favorite.
+    ws.update(cx, |ws, cx| ws.toggle_pin(1, cx));
+    cx.run_until_parked();
+    change(cx, |s| {
+        s.one_tab_per_folder = false;
+        s.pinned = vec![p(r"C:\b")];
+    });
+    // A plain click on the favorite's row in the sidebar.
+    let click_favorite = |cx: &mut VisualTestContext| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while cx.debug_bounds("pin-row-0").is_none() {
+            assert!(Instant::now() < deadline, "the favorite's row is drawn");
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let at = cx.debug_bounds("pin-row-0").unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    // Off (the default): the favorite opens in the tab in front, duplicating the pinned tab.
+    ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
+    click_favorite(cx);
+    wait_until(cx, &first, "the favorite here", loaded(r"C:\b"));
+    assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (3, 1));
+    first.update(cx, |e, cx| e.navigate(p(r"C:\a"), NavKind::New, cx));
+    wait_until(cx, &first, "back to a", loaded(r"C:\a"));
+
+    // On: from c, the favorite jumps to the pinned tab; c and a keep their folders.
+    change(cx, |s| s.jump_to_pinned_tab = true);
+    ws.update_in(cx, |ws, window, cx| ws.activate(2, window, cx));
+    click_favorite(cx);
+    assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (3, 0));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\b")), Some(p(r"C:\a")), Some(p(r"C:\c"))],
+            "no tab was duplicated or navigated"
+        );
+    });
+
+    // On the pinned tab itself, the favorite stays there.
+    click_favorite(cx);
+    assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (3, 0));
+
+    // A card on Home (over a) for the pinned tab's folder jumps there too, Home giving way.
+    ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
+    open_home(cx, false);
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
+    open_from_home(cx, &p(r"C:\b"));
+    cx.run_until_parked();
+    assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (3, 0));
+    assert_eq!(shown_page(cx), None, "Home gave way on the tab it covered");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\b")), Some(p(r"C:\a")), Some(p(r"C:\c"))]
+        );
+    });
+}
+
 /// #2246: Home shown in place over a folder's tab (not a tab of its own) opening a folder that
 /// another tab shows switches to that tab and Home gives way, instead of a second tab on it; and
 /// the Go to folder box takes a typed path through the same check, even the current folder's. Only

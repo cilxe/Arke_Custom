@@ -27,6 +27,8 @@ pub(crate) enum FailureKind {
 pub(crate) struct Failure {
     /// Which of the three shapes it was.
     pub(crate) kind: FailureKind,
+    /// The stage that failed, for [`Failure::code`].
+    pub(crate) stage: &'static str,
     /// What exactly failed, for the log.
     pub(crate) detail: String,
     /// The `HRESULT` behind it.
@@ -34,9 +36,26 @@ pub(crate) struct Failure {
 }
 
 #[cfg(not(windows))]
+impl Failure {
+    /// The short diagnostic code for the toast. See the Windows type.
+    pub(crate) fn code(&self) -> String {
+        let kind = match self.kind {
+            FailureKind::Registration => "REG",
+            FailureKind::Timeout => "TIMEOUT",
+            FailureKind::Unsupported => "UNSUPPORTED",
+        };
+        format!(
+            "{kind}-{}-{:#010x}",
+            self.stage,
+            self.hresult.cast_unsigned()
+        )
+    }
+}
+
+#[cfg(not(windows))]
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} (HRESULT {:#010x})", self.detail, self.hresult)
+        write!(f, "{} [{}]", self.detail, self.code())
     }
 }
 
@@ -51,6 +70,7 @@ pub(crate) fn invoke(path: &Path, pin: bool, dll: &[u8]) -> Result<(), Failure> 
 pub(crate) fn invoke(_path: &Path, _pin: bool, _dll: &[u8]) -> Result<(), Failure> {
     Err(Failure {
         kind: FailureKind::Unsupported,
+        stage: "NATIVE",
         detail: "pinning to Start is a Windows feature".into(),
         hresult: 0x8000_4001_u32.cast_signed(), // E_NOTIMPL
     })

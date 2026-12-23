@@ -2407,6 +2407,12 @@ impl Shell for RemoteShell {
         }
         self.inner.shortcut_record(path)
     }
+    fn shortcut_arguments(&self, path: &Path) -> Option<String> {
+        if off_disk(path) {
+            return None;
+        }
+        self.inner.shortcut_arguments(path)
+    }
     fn set_cloud_pin(&self, paths: &[PathBuf], pin: CloudPin) -> Result<(), ShellError> {
         all_on_disk(paths)?;
         self.inner.set_cloud_pin(paths, pin)

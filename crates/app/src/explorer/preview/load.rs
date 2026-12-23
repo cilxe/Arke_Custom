@@ -23,7 +23,7 @@ use super::text::{Reader, TextDoc, TextHead, TextSource, TextUpdate};
 use super::{
     ARCHIVE_ITEMS, FOLDER_ITEMS, GzipInner, IMAGE_SIDE, LOADING_GRACE, MdImage, MdImages,
     PREVIEW_DELAY, PageTurn, PdfPage, PdfView, Preview, PreviewBody, PreviewData, Saved, TEXT_HEAD,
-    markdown_lines, saved_since, split_lines, turned,
+    VersionInfo, markdown_lines, saved_since, split_lines, turned,
 };
 use crate::shell::Shell;
 
@@ -633,6 +633,82 @@ pub(in crate::explorer) fn media_details_of(
     read
 }
 
+/// Extensions of PE files, whose version resource Windows reports in the property system:
+/// programs and libraries, drivers, controls, screen savers, EFI binaries. By extension, as
+/// the property handler is registered by extension too; a PE file under another name is left
+/// alone rather than sniffed.
+fn is_pe_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "exe" | "dll" | "sys" | "ocx" | "scr" | "cpl" | "drv" | "mui" | "ax" | "efi"
+    )
+}
+
+/// The version information among a file's full details (`Shell::file_details_list`, the
+/// Properties window's Details card): the version-resource fields, by canonical name, so the
+/// preview says what the Details card says. Values are already trimmed and non-empty
+/// (`group_details`); a field listed twice keeps its first value, as there.
+fn version_info_from(groups: &[crate::shell::DetailGroup]) -> VersionInfo {
+    let mut info = VersionInfo::default();
+    for row in groups.iter().flat_map(|group| &group.rows) {
+        let field = match row.key.as_str() {
+            "System.FileVersion" => &mut info.file_version,
+            "System.Software.ProductName" => &mut info.product_name,
+            "System.Software.ProductVersion" => &mut info.product_version,
+            "System.Company" => &mut info.company,
+            "System.OriginalFileName" => &mut info.original_filename,
+            _ => continue,
+        };
+        if field.is_none() {
+            *field = Some(row.value.clone());
+        }
+    }
+    info
+}
+
+/// Version information already read, per file as listed (path, modified, size), like
+/// [`MEDIA_DETAILS`]. `None` values are files with none.
+type VersionInfoCache =
+    std::collections::HashMap<(PathBuf, Option<std::time::SystemTime>, u64), Option<VersionInfo>>;
+static VERSION_INFO: std::sync::LazyLock<parking_lot::Mutex<VersionInfoCache>> =
+    std::sync::LazyLock::new(parking_lot::Mutex::default);
+/// Forgotten past this many.
+const VERSION_INFO_MAX: usize = 512;
+
+/// A PE file's version information, from the same read as the Properties window's Details
+/// card (Windows: the property system, in the thumbnail host, so a third-party handler can't
+/// hang or crash the preview), cached like the media details. `None` for other files, files
+/// that aren't here (cloud placeholders, servers, archives), files whose version resource
+/// carries none of the fields, and everywhere but Windows. Background thread.
+fn version_info_of(shell: &dyn Shell, path: &Path, entry: &Entry) -> Option<VersionInfo> {
+    if !cfg!(windows)
+        || !is_pe_extension(entry.extension())
+        || entry.is_dir_like()
+        || entry.is_cloud_placeholder()
+        || entry.size == 0
+        || off_disk(path)
+    {
+        return None;
+    }
+    let key = (path.to_path_buf(), entry.modified, entry.size);
+    let cached = VERSION_INFO.lock().get(&key).cloned();
+    if let Some(known) = cached {
+        return known;
+    }
+    // The host couldn't be asked: nothing is remembered, so the next look asks again.
+    let groups = shell.file_details_list(path).ok()?;
+    let read = groups
+        .map(|groups| version_info_from(&groups))
+        .filter(|info| !info.is_empty());
+    let mut known = VERSION_INFO.lock();
+    if known.len() >= VERSION_INFO_MAX {
+        known.clear();
+    }
+    known.insert(key, read.clone());
+    drop(known);
+    read
+}
+
 /// The listing of the archive at `path`, for [`load`].
 fn load_archive(
     fs: &dyn Fs,
@@ -1152,6 +1228,11 @@ impl PreviewPane {
                         let _ = tx.send(AppEvent::PreviewImages { generation, images });
                     }
                 }
+                // A PE file's version information after its icon and details, which show
+                // first: the read goes to the thumbnail host and must not hold them up.
+                if let Some(info) = version_info_of(shell.as_ref(), &file, &target) {
+                    let _ = tx.send(AppEvent::PreviewVersion { generation, info });
+                }
                 // A video's or audio file's details after its picture, which shows first.
                 if let Some(details) = media_details_of(shell.as_ref(), &file, &target) {
                     let _ = tx.send(AppEvent::PreviewMedia {
@@ -1452,6 +1533,29 @@ impl PreviewPane {
             .map(|(_, details)| details)
     }
 
+    /// A PE file's version information arrived for the preview.
+    pub(in crate::explorer) fn handle_preview_version(
+        &mut self,
+        generation: u64,
+        info: VersionInfo,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.previewer.generation {
+            return;
+        }
+        self.previewer.version = Some((generation, info));
+        cx.notify();
+    }
+
+    /// The version information of the PE file previewed, once read.
+    pub(crate) fn version_shown(&self) -> Option<&VersionInfo> {
+        self.previewer
+            .version
+            .as_ref()
+            .filter(|(generation, _)| *generation == self.previewer.generation)
+            .map(|(_, info)| info)
+    }
+
     pub(in crate::explorer) fn handle_preview_created(
         &mut self,
         generation: u64,
@@ -1731,5 +1835,70 @@ mod svg_guard_tests {
         let many = "<g/>".repeat(super::SVG_MAX_TAGS + 1);
         assert!(!ok(format!("<svg>{many}</svg>").as_bytes()));
         assert!(ok(b"<svg><g/></svg>"));
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use crate::platform::types::{DetailGroup, DetailRow};
+
+    fn group(rows: &[(&str, &str)]) -> DetailGroup {
+        DetailGroup {
+            name: String::new(),
+            rows: rows
+                .iter()
+                .map(|(key, value)| DetailRow {
+                    key: (*key).to_owned(),
+                    name: (*key).to_owned(),
+                    value: (*value).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn pe_extensions_are_the_versioned_ones() {
+        for ext in [
+            "exe", "dll", "sys", "ocx", "scr", "cpl", "drv", "mui", "ax", "efi",
+        ] {
+            assert!(super::is_pe_extension(ext), "{ext}");
+        }
+        for ext in ["msi", "com", "bat", "txt", "zip", ""] {
+            assert!(!super::is_pe_extension(ext), "{ext}");
+        }
+    }
+
+    #[test]
+    fn version_fields_come_from_the_full_details() {
+        let groups = [group(&[
+            ("System.FileDescription", "Arke"),
+            ("System.FileVersion", "0.14.2.0"),
+            ("System.Software.ProductName", "Arke"),
+            ("System.Software.ProductVersion", "0.14.2"),
+            ("System.Company", "Arke contributors"),
+            ("System.OriginalFileName", "arke.exe"),
+            ("System.Language", "Language Neutral"),
+        ])];
+        let info = super::version_info_from(&groups);
+        assert_eq!(info.file_version.as_deref(), Some("0.14.2.0"));
+        assert_eq!(info.product_name.as_deref(), Some("Arke"));
+        assert_eq!(info.product_version.as_deref(), Some("0.14.2"));
+        assert_eq!(info.company.as_deref(), Some("Arke contributors"));
+        assert_eq!(info.original_filename.as_deref(), Some("arke.exe"));
+        assert_eq!(info.rows().len(), 5);
+    }
+
+    #[test]
+    fn missing_fields_add_no_rows() {
+        let groups = [group(&[("System.FileVersion", "1.0.0.0")])];
+        let info = super::version_info_from(&groups);
+        assert!(!info.is_empty());
+        assert_eq!(info.rows().len(), 1);
+        assert_eq!(info.rows()[0].1, "1.0.0.0");
+
+        let none = super::version_info_from(&[group(&[("System.Language", "en-US")])]);
+        assert!(none.is_empty());
+        assert!(none.rows().is_empty());
+        assert!(super::version_info_from(&[]).is_empty());
     }
 }

@@ -55,10 +55,18 @@ pub(super) fn read_items(
         .filter(|r| !is_drive_root(&r.path))
         .map_or_default(|r| shell.file_details(&r.path));
     ready(&rows, details, cluster);
-    let target = single
-        .filter(|r| r.entry.extension().eq_ignore_ascii_case("lnk"))
+    let link = single.filter(|r| r.entry.extension().eq_ignore_ascii_case("lnk"));
+    let target = link
         .and_then(|r| shell.shortcut_target(&r.path))
         .map(|(target, _)| target);
+    // The arguments after the target, as File Explorer's shortcut Properties shows them;
+    // only where a target is shown at all.
+    let target_args = if target.is_some() {
+        link.and_then(|r| shell.shortcut_arguments(&r.path))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     // A symbolic link or junction: where it points (`Fs::read_link`, which never follows it).
     let link_target = single
         .filter(|r| r.entry.is_link())
@@ -102,6 +110,7 @@ pub(super) fn read_items(
         unreadable,
         details,
         target,
+        target_args,
         link_target,
         app,
         drive,

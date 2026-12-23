@@ -250,7 +250,23 @@ impl ContextMenu {
         let old_len = self.inline_len;
         let old_end = (slot + old_len).min(self.entries.len());
         // Two rows of a menu never share an access key: the items give up the ones Arke's rows
-        // have, as rows added to a menu do (`access::add_rows`).
+        // have, as rows added to a menu do (`access::add_rows`). One exception: "Pin to
+        // Start" keeps Explorer's P, and the Arke row that had it ("Compress to…") gives
+        // it up for this menu instead.
+        let pin_to_start = rows.iter().any(is_pin_to_start);
+        if pin_to_start {
+            for ix in (0..slot).chain(old_end..self.entries.len()) {
+                let entry = &mut self.entries[ix];
+                let key = access_key(entry);
+                if key == Some('p') {
+                    match entry {
+                        MenuEntry::Item(item) => item.access = None,
+                        MenuEntry::Submenu { access, .. } => *access = None,
+                        MenuEntry::Actions(_) | MenuEntry::Separator => {}
+                    }
+                }
+            }
+        }
         let taken: Vec<char> = self.entries[..slot]
             .iter()
             .chain(&self.entries[old_end..])
@@ -404,6 +420,20 @@ impl ContextMenu {
             && self.is_pinned_row(self.open[0])
         {
             self.highlighted = self.level(1).iter().position(MenuEntry::selectable);
+        }
+        // A pinned "Pin to Start" row sits in the main menu with Explorer's P: the Arke
+        // row that had P ("Compress to…") gives it up, as in `refresh_inline`.
+        if self.entries.iter().any(is_pin_to_start) {
+            for entry in &mut self.entries {
+                let (pin_row, key) = (is_pin_to_start(entry), access_key(entry));
+                if !pin_row && key == Some('p') {
+                    match entry {
+                        MenuEntry::Item(item) => item.access = None,
+                        MenuEntry::Submenu { access, .. } => *access = None,
+                        MenuEntry::Actions(_) | MenuEntry::Separator => {}
+                    }
+                }
+            }
         }
         self.refresh_inline();
     }
@@ -862,6 +892,7 @@ impl Explorer {
                     // without the bridge): say so instead of letting Windows refuse.
                     Err(crate::platform::start_pin::Failure {
                         kind: crate::platform::start_pin::FailureKind::Registration,
+                        stage: "OFFERED",
                         detail: "Pin to Start is not offered (setting off or no bridge DLL)".into(),
                         hresult: 0x8007_0005_u32.cast_signed(),
                     })
@@ -884,6 +915,9 @@ impl Explorer {
                         }
                     }
                     .into_owned();
+                    // The stage code rides along so a screenshot of the failure names
+                    // the exact link in the bridge chain that broke.
+                    let text = format!("{text} ({})", err.code());
                     let _ = tx.send(AppEvent::Notice(Err(text)));
                 }
             }
@@ -949,6 +983,12 @@ fn cut_short(menu: &ShellMenu) -> bool {
 }
 
 /// The access key of a row, lowercase.
+/// Whether a row is Windows' "Pin to Start" / "Unpin from Start", by its verb.
+fn is_pin_to_start(entry: &MenuEntry) -> bool {
+    matches!(entry, MenuEntry::Item(item)
+        if item.verb.as_deref().is_some_and(|verb| crate::start_pin::verb_pin(verb).is_some()))
+}
+
 fn access_key(entry: &MenuEntry) -> Option<char> {
     match entry {
         MenuEntry::Item(row) => row.access.map(|a| a.key.to_ascii_lowercase()),
@@ -1660,17 +1700,31 @@ pub(crate) fn pin_is_submenu(key: &str) -> bool {
 }
 
 /// The row of a pinned command known to show, before its source answers: its label from the
-/// pin key (left out when the key shortened a quoted part), its icon as last seen. A pinned
-/// submenu shows "Loading…" inside until it is in.
+/// pin key (left out when the key shortened a quoted part, unless the full label is kept, as
+/// "Pin to Start"'s is: 固定到“开始”屏幕, not 固定到“…”屏幕, `menu_rows::Row::label`), its icon
+/// as last seen. A pinned submenu shows "Loading…" inside until it is in.
 fn coming_row(key: &str, ix: usize) -> Option<MenuEntry> {
     let label = key.rsplit(" › ").next()?.trim();
-    if label.is_empty() || label.contains('…') {
+    if label.is_empty() {
         return None;
     }
+    // Only a kept full label stands in for a shortened one, and only "Pin to Start" /
+    // "Unpin from Start" have one kept, with Explorer's P as the read row carries it
+    // (`MenuEntry::from_shell_in`), so the row doesn't change when it is read.
+    let (label, access) = if label.contains('…') {
+        let full = crate::menu_rows::label_of(label)?;
+        let access = Some(crate::shell::Access {
+            key: 'P',
+            at: full.find(['p', 'P']),
+        });
+        (full, access)
+    } else {
+        (label.to_owned(), None)
+    };
     let icon = crate::menu_pin_looks::icon(key).map(MenuIcon::new);
     if pin_is_submenu(key) {
         return Some(MenuEntry::Submenu {
-            label: label.to_string().into(),
+            label: label.into(),
             access: None,
             enabled: true,
             icon,
@@ -1683,8 +1737,8 @@ fn coming_row(key: &str, ix: usize) -> Option<MenuEntry> {
         });
     }
     Some(MenuEntry::Item(MenuItem {
-        label: label.to_string().into(),
-        access: None,
+        label: label.into(),
+        access,
         shortcut: None,
         command: MenuCommand::PinPending(ix),
         enabled: true,
@@ -1920,6 +1974,35 @@ mod duplicate_tests {
         );
         let kept = without_duplicates(menu(), &[], &[], false);
         assert_eq!(labels(&kept), ["Pin to Quick access"]);
+    }
+
+    /// "Pin to Start" gets Explorer's P by verb, marker or no marker: underlined in
+    /// "Pin to Start", after the text in Chinese, as Explorer draws it.
+    #[test]
+    fn pin_to_start_carries_explorers_p() {
+        for (label, verb, at) in [
+            ("Pin to Start", "pintostartscreen", Some(0)),
+            ("Unpin from Start", "unpinfromstartscreen", Some(2)),
+            ("固定到开始屏幕", "pintostartscreen", None),
+            ("从开始屏幕取消固定", "unpinfromstartscreen", None),
+        ] {
+            let row = MenuEntry::from_shell_in(shell_item(label, Some(verb)), &[], None);
+            let MenuEntry::Item(item) = row else {
+                panic!("an item");
+            };
+            let access = item.access.expect("the P key");
+            assert_eq!((access.key, access.at), ('P', at), "{label}");
+        }
+        // Another verb keeps whatever the shell gave (here: nothing).
+        let row = MenuEntry::from_shell_in(
+            shell_item("Pin to Quick access", Some("pintohome")),
+            &[],
+            None,
+        );
+        let MenuEntry::Item(item) = row else {
+            panic!("an item");
+        };
+        assert_eq!(item.access, None);
     }
 
     /// Bandizip's commands as rows and in its submenu too (#941): the rows are enough. A submenu

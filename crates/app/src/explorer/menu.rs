@@ -591,6 +591,23 @@ impl MenuEntry {
                 let mut path = parent.to_vec();
                 path.push(&label);
                 let pin = Some(pin_key(&path));
+                // "Pin to Start" carries Explorer's own access key, P, whether or not
+                // the shell's label spelled the marker out: in Explorer's menu it is
+                // "Pin to Start" with the P underlined, in Chinese
+                // "固定到开始屏幕(&P)". Force it by verb so the key is P in every
+                // Windows language, drawn on the label's first P when it has one and
+                // after the text when it does not.
+                let access = if verb
+                    .as_deref()
+                    .is_some_and(|verb| crate::start_pin::verb_pin(verb).is_some())
+                {
+                    Some(Access {
+                        key: 'P',
+                        at: label.find(['p', 'P']),
+                    })
+                } else {
+                    access
+                };
                 Self::Item(MenuItem {
                     label: label.into(),
                     access,

@@ -91,9 +91,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::jump_to_pinned_tab(cx)
-            && let Some((tab, pane)) = self.pinned_tab_showing(&path, cx)
-        {
+        if let Some((tab, pane)) = self.pinned_jump_target(&path, cx) {
             self.activate_pane(tab, pane, window, cx);
             return;
         }
@@ -221,9 +219,22 @@ impl Workspace {
             .is_some_and(|g| g.0.read(cx).settings.one_tab_per_folder)
     }
 
-    fn jump_to_pinned_tab(cx: &App) -> bool {
+    pub(super) fn jump_to_pinned_tab(cx: &App) -> bool {
         cx.try_global::<crate::settings::GlobalSettings>()
             .is_some_and(|g| g.0.read(cx).settings.jump_to_pinned_tab)
+    }
+
+    /// Where opening `path` jumps to with "jump to a pinned tab" on: the first pinned tab
+    /// showing it ([`Self::pinned_tab_showing`]), or nowhere with the setting off. Every way
+    /// of opening a folder from outside the tab showing it asks here first — a new tab
+    /// ([`Self::open_folder_tab`]), a sidebar click ([`Self::navigate_active`]), a card on
+    /// Home (`home_opens_elsewhere`) — so none of them duplicates a pinned tab's folder.
+    /// Browsing within a tab (double-clicking a folder, the path bar, Back) does not ask:
+    /// that navigation stays where it is.
+    pub(super) fn pinned_jump_target(&self, path: &Path, cx: &App) -> Option<(usize, usize)> {
+        Self::jump_to_pinned_tab(cx)
+            .then(|| self.pinned_tab_showing(path, cx))
+            .flatten()
     }
 
     fn double_click_closes_tab(cx: &App) -> bool {
@@ -952,12 +963,22 @@ impl Workspace {
         cx.stop_propagation();
     }
 
+    /// A folder clicked in the sidebar (a favorite, a drive, a place) without Ctrl: it opens
+    /// in the active tab, beside a pinned one — or, with "jump to a pinned tab" on, in the
+    /// pinned tab already showing it, so clicking a favorite doesn't duplicate its pinned
+    /// tab in the tab in front (or open a second one beside another pinned tab).
     pub(super) fn navigate_active(
         &mut self,
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((tab, pane)) = self.pinned_jump_target(&path, cx)
+            && (tab, pane) != (self.active, self.tabs[self.active].active_pane)
+        {
+            self.activate_pane(tab, pane, window, cx);
+            return;
+        }
         // A pinned tab keeps what it shows, a page over it included: another folder opens beside it.
         if self.active_pinned_elsewhere(&path, cx) {
             self.open_child_tab(self.active, path, true, window, cx);
@@ -1041,8 +1062,9 @@ impl Workspace {
         true
     }
 
-    /// A click on a folder in the sidebar: opens it here, or with Ctrl in a new tab, in the
-    /// background or with Shift too in front, as a link in a browser (#291).
+    /// A click on a folder in the sidebar: opens it here ([`Self::navigate_active`], which
+    /// jumps to a pinned tab showing it when that setting is on), or with Ctrl in a new tab,
+    /// in the background or with Shift too in front, as a link in a browser (#291).
     pub(super) fn open_clicked(
         &mut self,
         path: PathBuf,

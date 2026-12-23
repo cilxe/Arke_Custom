@@ -268,6 +268,7 @@ fn the_box_takes_other_programs_items_and_says_what_it_does_not(cx: &mut TestApp
     let item = |text: &str| {
         Place::Row(Row {
             text: text.to_owned(),
+            label: None,
             submenu: false,
             enabled: true,
             access: None,
