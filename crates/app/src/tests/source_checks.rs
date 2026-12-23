@@ -1017,6 +1017,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "cache of rendered PDF pages; results reach the preview through its load events",
     ),
     (
+        "explorer/preview/load.rs VERSION_INFO",
+        "cache of read PE version info; results reach the preview through its load events",
+    ),
+    (
         "explorer/preview/video.rs NEXT_RING",
         "id counter; never drawn",
     ),
