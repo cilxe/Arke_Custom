@@ -282,6 +282,44 @@ fn common_dir(git: &Path) -> PathBuf {
     )
 }
 
+/// The Start-pin bridge DLL (`crates/start-pin`), embedded in the exe for `start_pin.rs` to
+/// extract on the first pin. `cargo xtask build` builds it for the target architecture first
+/// and passes its path in `ARKE_START_PIN_DLL`; without that (a plain `cargo build`) an empty
+/// file is embedded and the menu item hides. `ARKE_REQUIRE_START_PIN` (which xtask's release
+/// builds set) makes a missing DLL a build error instead of a silently missing feature.
+fn start_pin_dll() {
+    println!("cargo:rerun-if-env-changed=ARKE_START_PIN_DLL");
+    println!("cargo:rerun-if-env-changed=ARKE_REQUIRE_START_PIN");
+    let out =
+        PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join("arke_start_pin.dll");
+    let required = std::env::var("ARKE_REQUIRE_START_PIN")
+        .is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0");
+    let bytes = match std::env::var_os("ARKE_START_PIN_DLL") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            println!("cargo:rerun-if-changed={}", path.display());
+            let bytes = std::fs::read(&path).unwrap_or_else(|err| {
+                panic!("cannot read ARKE_START_PIN_DLL {}: {err}", path.display())
+            });
+            assert!(
+                !bytes.is_empty(),
+                "ARKE_START_PIN_DLL {} is empty",
+                path.display()
+            );
+            bytes
+        }
+        None if required => {
+            panic!(
+                "ARKE_REQUIRE_START_PIN is set but ARKE_START_PIN_DLL is not: build                  arke-start-pin for the target first (cargo xtask build does)"
+            );
+        }
+        None => Vec::new(),
+    };
+    if let Err(err) = std::fs::write(&out, bytes) {
+        panic!("writing {}: {err}", out.display());
+    }
+}
+
 fn main() {
     // Arke runs on Windows only for now: say so up front. On other systems the platform layer is
     // stand-ins that answer "unsupported" (`platform/unported.rs`), enough for CI to check that
@@ -332,6 +370,7 @@ fn main() {
     whats_new_media(&manifest, &channel);
     pack_documents(&manifest.join("../.."));
     pack_interface_texts(&manifest);
+    start_pin_dll();
     delay_load();
 
     println!("cargo:rerun-if-changed=arke.rc");

@@ -16,7 +16,7 @@ GPU-rendered, written in Rust, one small exe.</p>
 
 > [!IMPORTANT]
 > **Arke_Custom** is a custom build of the official [Arke](https://github.com/Koimsurai/Arke)
-> (based on upstream **v0.14.1**), adding two features:
+> (based on upstream **v0.14.2**), adding five features:
 >
 > 1. **Name-conflict handling** — Settings › File operations › Copy and move › *On name conflict*:
 >    **Ask every time / Replace all / Keep both / Skip**, saved persistently, so pasting same-name
@@ -28,9 +28,28 @@ GPU-rendered, written in Rust, one small exe.</p>
 >    (preset palette or `#RRGGBB`, with reset). Tabs, sidebar drive-row backgrounds and home drive
 >    cards are tinted by drive color, the active tab stands out, and folder icons can be tinted too.
 >    Settings › Appearance › Colors › *Drive colors*: **Off / Tabs / Tabs and folders**.
+> 3. **Pin to Start** (Windows only) — the context menu's *Pin to Start* / *Unpin from Start*
+>    work from Arke, run through File Explorer the way Windows requires. The first click
+>    registers a small bridge DLL for your user only (HKCU, no administrator), extracted to
+>    `%LOCALAPPDATA%\Arke\start-pin`; nothing is written before that. It works in the
+>    portable and installed copies alike — there is one registration per user, naming the
+>    Arke copy that last used the feature, and a click from another copy repoints it.
+>    Settings › Integration › *Pin to Start from the context menu* turns it off, which
+>    hides the item, unregisters and deletes the extracted DLL. The x64 build on ARM64
+>    Windows hides the item, because Explorer there couldn't load its DLL.
+> 4. **Properties details** — Properties gains a read-only *Details* card: on Windows the
+>    system's own property groups (the fields Explorer's Details tab shows), on Linux a
+>    general group plus media fields. Right-click any field to **copy its value, its field
+>    name, or both**.
+> 5. **Jump to a pinned tab** — Settings › Tabs and windows › *Jump to a pinned tab for its
+>    folder* (off by default, independent of *One tab per folder*): opening a folder that a
+>    pinned tab already shows jumps to that tab instead of opening a new one, even when the
+>    folder was asked to open in the background.
 >
-> On Linux the conflict default applies, but trash-first replace (local files) and drive
-> colors are Windows features. Everything else is upstream Arke.
+> On Linux the conflict default, the Properties details (general + media groups) and the
+> pinned-tab jump apply, but trash-first replace (local files), drive colors and Pin to
+> Start are Windows features (saved server locations are colored by server name on both).
+> Everything else is upstream Arke.
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
@@ -49,7 +68,9 @@ GPU-rendered, written in Rust, one small exe.</p>
 each with a `.sha256` checksum. If no build is listed yet, build from source — see
 [Building from source](#building-from-source). The downloads on the upstream
 [Koimsurai/Arke](https://github.com/Koimsurai/Arke/releases) page are the **official Arke**, without
-the two custom features above.
+the custom features above.
+
+Not sure which one? Most PCs are x64. Needs Windows 10 version 1809, Windows Server 2019 or later.
 
 [Arke_Custom releases](https://github.com/cilxe/Arke_Custom/releases) · [Linux preview](#linux-preview)
 
@@ -178,7 +199,8 @@ x86_64 and aarch64. This installs the newest Arke_Custom release in your home fo
 curl -fsSL https://github.com/cilxe/Arke_Custom/releases/latest/download/install.sh | sh
 ```
 
-The name-conflict default applies on Linux, but trash-first replace and drive colors are
+The name-conflict default, the Properties details card (general + media groups) and the
+pinned-tab jump apply on Linux, but trash-first replace, drive colors and Pin to Start are
 Windows features (saved server locations are colored by server name on both).
 
 [Packages, distributions and what works so far](https://github.com/Koimsurai/Arke/issues/65)
@@ -196,8 +218,9 @@ network); using it, including inside a company, carries none.
 <details>
 <summary><b>What does it change on my system, and how do I remove it?</b></summary>
 
-Nothing unless you ask. The installer, the optional search service and the optional "Open folders in
-Arke_Custom" setting write to the registry, and each is undone when you remove it or turn it off.
+Nothing unless you ask. The installer, the optional search service, the optional "Open folders in
+Arke_Custom" setting and the first "Pin to Start" click write to the registry, and each is undone
+when you remove it or turn it off.
 [What Arke_Custom changes on your system](docs/system-changes.md) lists every key and file. Settings › About
 and updates › **Remove Arke_Custom from this PC** removes it all.
 

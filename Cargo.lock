@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "arke-app"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "accesskit",
  "arke-core",
@@ -383,6 +383,7 @@ version = "0.0.0"
 dependencies = [
  "aho-corasick",
  "arke-formats",
+ "arke-start-pin",
  "crc32fast",
  "flate2",
  "flume",
@@ -426,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "arke-indexd"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "arke-core",
  "env_logger",
@@ -454,6 +455,7 @@ dependencies = [
  "arke-core",
  "arke-lang",
  "arke-remote",
+ "arke-start-pin",
  "crc32fast",
  "encoding_rs",
  "flume",
@@ -467,6 +469,7 @@ dependencies = [
  "resvg 0.46.0",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "ureq",
@@ -500,6 +503,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "arke-start-pin"
+version = "0.0.0"
+dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
 ]

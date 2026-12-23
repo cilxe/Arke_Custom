@@ -1189,22 +1189,38 @@ menuorder.kind:
   it: "Menu"
   pl: "Menu"
   uk: "Меню"
+menuorder.shared:
+  en: "All right-click menus share one order and the same hidden items"
+  zh-TW: "所有右鍵選單共用同一份順序和不顯示的項目"
+  zh-CN: "所有右键菜单共用同一份顺序和不显示的项目"
+  de: "Alle Kontextmenüs teilen sich eine Reihenfolge und dieselben ausgeblendeten Einträge"
+  es: "Todos los menús contextuales comparten un mismo orden y los mismos elementos ocultos"
+  pt-BR: "Todos os menus de contexto compartilham a mesma ordem e os mesmos itens ocultos"
+  ja: "すべての右クリックメニューで、順序と非表示の項目は共通です"
+  ru: "У всех контекстных меню общий порядок и одни и те же скрытые пункты"
+  fr: "Tous les menus contextuels partagent le même ordre et les mêmes éléments masqués"
+  ko: "모든 오른쪽 클릭 메뉴는 순서와 숨긴 항목을 함께 씁니다"
+  th: "เมนูคลิกขวาทั้งหมดใช้ลำดับและรายการที่ซ่อนชุดเดียวกัน"
+  vi: "Mọi menu chuột phải dùng chung một thứ tự và các mục ẩn"
+  it: "Tutti i menu contestuali condividono lo stesso ordine e gli stessi elementi nascosti"
+  pl: "Wszystkie menu kontekstowe mają wspólną kolejność i te same ukryte elementy"
+  uk: "Усі контекстні меню мають спільний порядок і ті самі приховані елементи"
 menuorder.keys:
-  en: "Alt+Up or Alt+Down moves the item; Space hides it or shows it again"
-  zh-TW: "Alt+上/下鍵移動項目；空白鍵隱藏或重新顯示"
-  zh-CN: "Alt+上/下键移动项目；空格键隐藏或重新显示"
-  de: "Alt+Nach-oben oder Alt+Nach-unten verschiebt den Eintrag, die Leertaste blendet ihn aus oder wieder ein"
-  es: "Alt+Arriba o Alt+Abajo mueve el elemento; Espacio lo oculta o lo vuelve a mostrar"
-  pt-BR: "Alt+Seta para cima ou Alt+Seta para baixo move o item; Espaço o oculta ou o mostra de novo"
-  ja: "Alt+↑/↓ キーで項目を移動、Space キーで非表示または再表示"
-  ru: "Alt+Вверх или Alt+Вниз перемещает пункт, Пробел скрывает его или показывает снова"
-  fr: "Alt+Haut ou Alt+Bas déplace l'élément ; Espace le masque ou l'affiche à nouveau"
-  ko: "Alt+위쪽/아래쪽 화살표로 항목을 옮기고, Space 키로 숨기거나 다시 표시합니다"
-  th: "Alt+ลูกศรขึ้น/ลง เพื่อย้ายรายการ, Space เพื่อซ่อนหรือแสดงอีกครั้ง"
-  vi: "Alt+Lên hoặc Alt+Xuống để di chuyển mục; Space để ẩn hoặc hiện lại"
-  it: "Alt+Su o Alt+Giù sposta l'elemento; Spazio lo nasconde o lo mostra di nuovo"
-  pl: "Alt+Strzałka w górę lub w dół przenosi element; Spacja ukrywa go lub pokazuje ponownie"
-  uk: "Alt+Вгору або Alt+Вниз переміщує елемент, Пробіл приховує його або показує знову"
+  en: "Shift+Alt+Up or Shift+Alt+Down moves the item; Space hides it or shows it again"
+  zh-TW: "Shift+Alt+上/下鍵移動項目；空白鍵隱藏或重新顯示"
+  zh-CN: "Shift+Alt+上/下键移动项目；空格键隐藏或重新显示"
+  de: "Umschalt+Alt+Nach-oben oder Umschalt+Alt+Nach-unten verschiebt den Eintrag, die Leertaste blendet ihn aus oder wieder ein"
+  es: "Mayús+Alt+Arriba o Mayús+Alt+Abajo mueve el elemento; Espacio lo oculta o lo vuelve a mostrar"
+  pt-BR: "Shift+Alt+Seta para cima ou Shift+Alt+Seta para baixo move o item; Espaço o oculta ou o mostra de novo"
+  ja: "Shift+Alt+↑/↓ キーで項目を移動、Space キーで非表示または再表示"
+  ru: "Shift+Alt+Вверх или Shift+Alt+Вниз перемещает пункт, Пробел скрывает его или показывает снова"
+  fr: "Maj+Alt+Haut ou Maj+Alt+Bas déplace l'élément ; Espace le masque ou l'affiche à nouveau"
+  ko: "Shift+Alt+위쪽/아래쪽 화살표로 항목을 옮기고, Space 키로 숨기거나 다시 표시합니다"
+  th: "Shift+Alt+ลูกศรขึ้น/ลง เพื่อย้ายรายการ, Space เพื่อซ่อนหรือแสดงอีกครั้ง"
+  vi: "Shift+Alt+Lên hoặc Shift+Alt+Xuống để di chuyển mục; Space để ẩn hoặc hiện lại"
+  it: "Maiusc+Alt+Su o Maiusc+Alt+Giù sposta l'elemento; Spazio lo nasconde o lo mostra di nuovo"
+  pl: "Shift+Alt+Strzałka w górę lub w dół przenosi element; Spacja ukrywa go lub pokazuje ponownie"
+  uk: "Shift+Alt+Вгору або Shift+Alt+Вниз переміщує елемент, Пробіл приховує його або показує знову"
 menuorder.hidden:
   en: "Hidden items"
   zh-TW: "不顯示的項目"
@@ -2453,6 +2469,22 @@ settings.one_tab_per_folder:
   it: Una scheda per cartella
   pl: Jedna karta na folder
   uk: Одна вкладка на папку
+settings.jump_to_pinned_tab:
+  en: Jump to a pinned tab for its folder
+  zh-TW: 開啟釘選分頁的資料夾時跳到該分頁
+  zh-CN: 打开固定标签页的文件夹时跳转到该标签页
+  de: Zur angehefteten Registerkarte ihres Ordners springen
+  es: Saltar a la pestaña anclada de su carpeta
+  pt-BR: Ir para a guia fixada da pasta
+  ja: フォルダーのピン留めしたタブへ移動
+  ru: "Переходить на закреплённую вкладку папки"
+  fr: "Aller à l'onglet épinglé du dossier"
+  ko: "폴더의 고정된 탭으로 이동"
+  th: "ข้ามไปยังแท็บที่ปักหมุดของโฟลเดอร์"
+  vi: Chuyển đến thẻ đã ghim của thư mục
+  it: Vai alla scheda fissata della cartella
+  pl: Przechodź do przypiętej karty folderu
+  uk: Переходити на закріплену вкладку папки
 settings.double_click_closes_tab:
   en: Double-click a tab to close it
   zh-TW: 按兩下分頁即可關閉
@@ -3542,21 +3574,21 @@ settings.folders:
   pl: Foldery
   uk: Папки
 settings.folders_first:
-  en: "Before files"
-  zh-TW: "排在檔案前面"
-  zh-CN: "排在文件前面"
-  de: Vor Dateien
-  es: Antes que los archivos
-  pt-BR: Antes dos arquivos
-  ja: ファイルより前
-  ru: "Перед файлами"
-  fr: "Avant les fichiers"
-  ko: "파일보다 앞"
-  th: "ก่อนไฟล์"
-  vi: Trước các tệp
-  it: Prima dei file
-  pl: Przed plikami
-  uk: Перед файлами
+  en: "Follow the sort direction"
+  zh-TW: "跟著排序方向"
+  zh-CN: "跟随排序方向"
+  de: Der Sortierrichtung folgen
+  es: Seguir el sentido del orden
+  pt-BR: Seguir a direção da ordem
+  ja: 並べ替えの向きに従う
+  ru: "По направлению сортировки"
+  fr: "Suivre le sens du tri"
+  ko: "정렬 방향을 따름"
+  th: "ตามทิศทางการเรียง"
+  vi: Theo chiều sắp xếp
+  it: Seguire il verso dell'ordinamento
+  pl: Zgodnie z kierunkiem sortowania
+  uk: За напрямком сортування
 settings.folders_always_first:
   en: "Always first"
   zh-TW: "永遠在最前面"
@@ -3975,6 +4007,22 @@ settings.keep_running_desc:
   it: Si apre più rapidamente la volta successiva
   pl: Następnym razem otworzy się szybciej
   uk: Наступного разу відкриється швидше
+settings.needs_keep_running:
+  en: "Needs “Keep running after closing windows”"
+  zh-TW: "需要開啟「關閉視窗後繼續在背景執行」"
+  zh-CN: "需要开启“关闭窗口后继续在后台运行”"
+  de: "Benötigt „Nach dem Schließen der Fenster weiterlaufen“"
+  es: "Requiere «Seguir en ejecución al cerrar las ventanas»"
+  pt-BR: "Requer “Continuar em execução após fechar as janelas”"
+  ja: "「ウィンドウを閉じても実行を続ける」が必要です"
+  ru: "Требуется «Продолжать работу после закрытия окон»"
+  fr: "Nécessite « Continuer à s'exécuter après la fermeture des fenêtres »"
+  ko: "“창을 닫아도 계속 실행”을 켜야 합니다"
+  th: "ต้องเปิด “ทำงานต่อหลังจากปิดหน้าต่าง”"
+  vi: "Cần bật “Tiếp tục chạy sau khi đóng cửa sổ”"
+  it: "Richiede “Continua l’esecuzione dopo la chiusura delle finestre”"
+  pl: "Wymaga „Pozostaw uruchomiony po zamknięciu okien”"
+  uk: "Потрібно ввімкнути «Продовжувати працювати після закриття вікон»"
 settings.takeover:
   en: "Open folders in Arke"
   zh-TW: "用 Arke 開啟資料夾"
@@ -4119,6 +4167,38 @@ settings.win_e_desc:
   it: "Disattivato: Esplora file avviato da te resta Esplora file"
   pl: "Wyłączone: uruchomiony przez Ciebie Eksplorator plików pozostaje Eksploratorem plików"
   uk: "Вимкнено: Провідник, який ви запускаєте самі, лишається Провідником"
+settings.start_pin:
+  en: "Pin to Start from the context menu"
+  zh-TW: "在右鍵選單「釘選到開始」"
+  zh-CN: "在右键菜单“固定到开始屏幕”"
+  de: "„An Start anheften“ im Kontextmenü"
+  es: "«Anclar a Inicio» en el menú contextual"
+  pt-BR: "“Fixar em Iniciar” no menu de contexto"
+  ja: "コンテキストメニューで「スタートにピン留め」"
+  ru: "«Закрепить на начальном экране» в контекстном меню"
+  fr: "« Épingler à l'écran de démarrage » dans le menu contextuel"
+  ko: "상황에 맞는 메뉴에서 “시작 화면에 고정”"
+  th: "“ปักหมุดไปที่เริ่ม” ในเมนูบริบท"
+  vi: "“Ghim vào Bắt đầu” trong menu ngữ cảnh"
+  it: "“Aggiungi a Start” nel menu di scelta rapida"
+  pl: "„Przypnij do ekranu startowego” w menu kontekstowym"
+  uk: "«Закріпити на початковому екрані» в контекстному меню"
+settings.start_pin_desc:
+  en: "Shows Windows' Pin to Start and Unpin from Start; turning it off removes Arke's per-user registration"
+  zh-TW: "顯示 Windows 的「釘選到開始／從開始取消釘選」；關閉會移除 Arke 的使用者註冊"
+  zh-CN: "显示 Windows 的“固定到开始屏幕/从开始屏幕取消固定”；关闭会移除 Arke 的当前用户注册"
+  de: "Zeigt „An Start anheften“ und „Von Start lösen“ von Windows; Ausschalten entfernt Arkes Registrierung für diesen Benutzer"
+  es: "Muestra «Anclar a Inicio» y «Desanclar de Inicio» de Windows; al desactivarlo se quita el registro de Arke para este usuario"
+  pt-BR: "Mostra “Fixar em Iniciar” e “Desafixar de Iniciar” do Windows; desativar remove o registro do Arke para este usuário"
+  ja: "Windows の「スタートにピン留め／スタートからピン留めを外す」を表示します。オフにすると Arke のユーザー登録を削除します"
+  ru: "Показывает «Закрепить на начальном экране» и «Открепить от начального экрана» Windows; выключение удаляет регистрацию Arke для этого пользователя"
+  fr: "Affiche « Épingler à l'écran de démarrage » et « Détacher de l'écran de démarrage » de Windows ; désactiver supprime l'inscription d'Arke pour cet utilisateur"
+  ko: "Windows의 “시작 화면에 고정/시작 화면에서 고정 해제”를 표시합니다. 끄면 이 사용자에 대한 Arke 등록이 제거됩니다"
+  th: "แสดง “ปักหมุดไปที่เริ่ม” และ “เลิกปักหมุดจากเริ่ม” ของ Windows การปิดจะลบการลงทะเบียนของ Arke สำหรับผู้ใช้นี้"
+  vi: "Hiển thị “Ghim vào Bắt đầu” và “Bỏ ghim khỏi Bắt đầu” của Windows; tắt đi sẽ xóa đăng ký của Arke cho người dùng này"
+  it: "Mostra “Aggiungi a Start” e “Rimuovi da Start” di Windows; disattivarlo rimuove la registrazione di Arke per questo utente"
+  pl: "Pokazuje „Przypnij do ekranu startowego” i „Odepnij od ekranu startowego” systemu Windows; wyłączenie usuwa rejestrację Arke dla tego użytkownika"
+  uk: "Показує «Закріпити на початковому екрані» та «Відкріпити від початкового екрана» Windows; вимкнення видаляє реєстрацію Arke для цього користувача"
 settings.nav_scope:
   en: "Back and forward"
   zh-TW: "上一頁／下一頁"
@@ -5851,6 +5931,22 @@ uninstall.step_takeover:
   it: "“Apri le cartelle in Arke” (le cartelle si aprono di nuovo in Esplora file)"
   pl: "„Otwieraj foldery w Arke” (foldery znów otwierają się w Eksploratorze plików)"
   uk: "«Відкривати папки в Arke» (папки знову відкриватиме Провідник)"
+uninstall.step_start_pin:
+  en: "The Pin to Start registration"
+  zh-TW: "「釘選到開始」的註冊"
+  zh-CN: "“固定到开始屏幕”的注册"
+  de: "Die Registrierung für „An Start anheften“"
+  es: "El registro de «Anclar a Inicio»"
+  pt-BR: "O registro de “Fixar em Iniciar”"
+  ja: "「スタートにピン留め」の登録"
+  ru: "Регистрация «Закрепить на начальном экране»"
+  fr: "L'inscription « Épingler à l'écran de démarrage »"
+  ko: "“시작 화면에 고정” 등록"
+  th: "การลงทะเบียน “ปักหมุดไปที่เริ่ม”"
+  vi: "Đăng ký “Ghim vào Bắt đầu”"
+  it: "La registrazione “Aggiungi a Start”"
+  pl: "Rejestracja „Przypnij do ekranu startowego”"
+  uk: "Реєстрація «Закріпити на початковому екрані»"
 uninstall.step_start_menu:
   en: "The Start menu shortcut"
   zh-TW: "開始功能表的捷徑"

@@ -15,8 +15,8 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 <h2 align="center">✨ Arke_Custom 自定义版新增功能</h2>
 
 > [!IMPORTANT]
-> **Arke_Custom** 是基于官方 [Arke](https://github.com/Koimsurai/Arke) **v0.14.1** 的自定义版，
-> 在原版基础上新增两处功能：
+> **Arke_Custom** 是基于官方 [Arke](https://github.com/Koimsurai/Arke) **v0.14.2** 的自定义版，
+> 在原版基础上新增五处功能：
 >
 > 1. **同名冲突处理** —— 设置 › 文件操作 › 复制和移动 › **同名冲突处理**：可选
 >    **每次询问 / 全部替换 / 全部保留两者 / 全部跳过**并持久保存，粘贴同名文件不再每次弹窗询问。
@@ -25,8 +25,22 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 > 2. **盘符颜色** —— 每个盘符自动分配稳定颜色，也可**逐盘自定义**（预设色板或 `#RRGGBB`，
 >    可恢复自动）。标签页、侧边栏盘符行背景、主页磁盘卡片按所在盘染色，当前标签更醒目，
 >    还可选择文件夹图标一并染色。设置 › 外观 › 颜色 › **盘符颜色**：**关 / 标签页 / 标签页和文件夹**。
+> 3. **固定到开始屏幕**（仅 Windows）—— 右键菜单的“固定到开始屏幕 / 从开始屏幕取消固定”在 Arke 里
+>    可以真正使用，按 Windows 的要求经文件资源管理器执行。首次点击时才为当前用户惰性注册一个小的
+>    桥接 DLL（HKCU，无需管理员），释放到 `%LOCALAPPDATA%\Arke\start-pin`；在此之前不写任何东西。
+>    便携版与安装版均可——每个用户只有一份注册，指向最近使用该功能的 Arke 副本，在另一份副本里
+>    点击会改指到那一份。设置 › 集成 › **在右键菜单“固定到开始屏幕”** 可关闭：隐藏菜单项、
+>    注销并删除释放的 DLL。x64 版在 ARM64 Windows 上会隐藏该项，因为那里的资源管理器加载不了它的 DLL。
+> 4. **属性详细信息** —— “属性”新增只读的**详细信息**栏：Windows 上是系统属性分组（即资源管理器
+>    “详细信息”选项卡的字段），Linux 上是通用组加媒体字段。右键任意字段可**复制值、复制字段名、
+>    或复制字段名和值**。
+> 5. **固定标签页跳转** —— 设置 › 标签页和窗口 › **打开固定标签页的文件夹时跳转到该标签页**
+>    （默认关，与“每个文件夹一个标签页”相互独立）：打开的文件夹已在某个固定标签页中时，直接
+>    跳转到该标签页而不新开，即使是后台打开也会激活它。
 >
-> Linux 上同名冲突默认同样生效，但“替换先入回收站”（本地文件）和盘符颜色是 Windows 功能。其余功能与官方 Arke 一致。
+> Linux 上同名冲突默认、属性详细信息（通用+媒体组）和固定标签页跳转同样生效，但“替换先入回收站”
+> （本地文件）、盘符颜色和固定到开始屏幕是 Windows 功能（保存的服务器位置在两个平台都按服务器名
+> 染色）。其余功能与官方 Arke 一致。
 
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
@@ -44,7 +58,9 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 （安装版与便携版）、Linux x86_64 与 aarch64（tarball、`.deb`、`.rpm` 与 Arch 包），
 每个文件都附 `.sha256` 校验文件。若暂时没有构建发布，可[从源代码编译](#从源代码编译)。
 上游 [Koimsurai/Arke](https://github.com/Koimsurai/Arke/releases) 的下载是**官方 Arke**，
-不含上面两处自定义功能。
+不含上面的自定义功能。
+
+不确定选哪个？大多数电脑是 x64。需要 Windows 10 1809、Windows Server 2019 或更新的版本。
 
 [Arke_Custom 发布页](https://github.com/cilxe/Arke_Custom/releases) · [Linux 预览版](#linux-预览版)
 
@@ -153,7 +169,7 @@ Arke_Custom 也能在 Linux 上运行（上游 Linux 移植仍是预览版），
 curl -fsSL https://github.com/cilxe/Arke_Custom/releases/latest/download/install.sh | sh
 ```
 
-同名冲突默认在 Linux 上同样生效，但“替换先入回收站”和盘符颜色是 Windows 功能（保存的服务器位置在两个平台都按服务器名染色）。
+同名冲突默认、属性详细信息（通用+媒体组）和固定标签页跳转在 Linux 上同样生效，但“替换先入回收站”、盘符颜色和固定到开始屏幕是 Windows 功能（保存的服务器位置在两个平台都按服务器名染色）。
 
 [安装包、支持的发行版和目前可用的功能](https://github.com/Koimsurai/Arke/issues/65)（英文）
 
@@ -169,7 +185,7 @@ curl -fsSL https://github.com/cilxe/Arke_Custom/releases/latest/download/install
 <details>
 <summary><b>它会改动我的系统吗？怎么移除？</b></summary>
 
-你不要求就不会。安装程序、可选的搜索服务和可选的“用 Arke_Custom 打开文件夹”设置会写注册表，移除或关掉时都会还原。每个注册表项和文件都列在 [What Arke_Custom changes on your system](docs/system-changes.md)（英文）。用 设置 › 关于与更新 › **从这台电脑卸载 Arke** 就能全部移除。
+你不要求就不会。安装程序、可选的搜索服务和可选的“用 Arke_Custom 打开文件夹”设置、首次点击“固定到开始屏幕”会写注册表，移除或关掉时都会还原。每个注册表项和文件都列在 [What Arke_Custom changes on your system](docs/system-changes.md)（英文）。用 设置 › 关于与更新 › **从这台电脑卸载 Arke** 就能全部移除。
 
 </details>
 

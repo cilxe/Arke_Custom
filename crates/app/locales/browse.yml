@@ -4789,6 +4789,198 @@ props.close:
   it: Chiudi
   pl: Zamknij
   uk: Закрити
+props.details:
+  en: Details
+  zh-TW: 詳細資料
+  zh-CN: 详细信息
+  de: Details
+  es: Detalles
+  pt-BR: Detalhes
+  ja: 詳細
+  ru: Подробно
+  fr: Détails
+  ko: 자세히
+  th: รายละเอียด
+  vi: Chi tiết
+  it: Dettagli
+  pl: Szczegóły
+  uk: Докладно
+props.details_none:
+  en: No details
+  zh-TW: 沒有詳細資料
+  zh-CN: 没有详细信息
+  de: Keine Details
+  es: Sin detalles
+  pt-BR: Sem detalhes
+  ja: 詳細情報なし
+  ru: Нет сведений
+  fr: Aucun détail
+  ko: 세부 정보 없음
+  th: ไม่มีรายละเอียด
+  vi: Không có chi tiết
+  it: Nessun dettaglio
+  pl: Brak szczegółów
+  uk: Немає відомостей
+props.copy_value:
+  en: Copy value
+  zh-TW: 複製值
+  zh-CN: 复制值
+  de: Wert kopieren
+  es: Copiar valor
+  pt-BR: Copiar valor
+  ja: 値をコピー
+  ru: Копировать значение
+  fr: Copier la valeur
+  ko: 값 복사
+  th: คัดลอกค่า
+  vi: Sao chép giá trị
+  it: Copia valore
+  pl: Kopiuj wartość
+  uk: Копіювати значення
+props.copy_name:
+  en: Copy field name
+  zh-TW: 複製欄位名稱
+  zh-CN: 复制字段名
+  de: Feldname kopieren
+  es: Copiar nombre del campo
+  pt-BR: Copiar nome do campo
+  ja: フィールド名をコピー
+  ru: Копировать имя поля
+  fr: Copier le nom du champ
+  ko: 필드 이름 복사
+  th: คัดลอกชื่อฟิลด์
+  vi: Sao chép tên trường
+  it: Copia nome campo
+  pl: Kopiuj nazwę pola
+  uk: Копіювати назву поля
+props.copy_name_value:
+  en: Copy field name and value
+  zh-TW: 複製欄位名稱和值
+  zh-CN: 复制字段名和值
+  de: Feldname und Wert kopieren
+  es: Copiar nombre y valor del campo
+  pt-BR: Copiar nome e valor do campo
+  ja: フィールド名と値をコピー
+  ru: Копировать имя поля и значение
+  fr: Copier le nom et la valeur du champ
+  ko: 필드 이름과 값 복사
+  th: คัดลอกชื่อฟิลด์และค่า
+  vi: Sao chép tên trường và giá trị
+  it: Copia nome e valore del campo
+  pl: Kopiuj nazwę pola i wartość
+  uk: Копіювати назву поля та значення
+props.mime_type:
+  en: MIME type
+  zh-TW: MIME 類型
+  zh-CN: MIME 类型
+  de: MIME-Typ
+  es: Tipo MIME
+  pt-BR: Tipo MIME
+  ja: MIME タイプ
+  ru: Тип MIME
+  fr: Type MIME
+  ko: MIME 형식
+  th: ประเภท MIME
+  vi: Loại MIME
+  it: Tipo MIME
+  pl: Typ MIME
+  uk: Тип MIME
+props.permissions:
+  en: Permissions
+  zh-TW: 權限
+  zh-CN: 权限
+  de: Berechtigungen
+  es: Permisos
+  pt-BR: Permissões
+  ja: 権限
+  ru: Разрешения
+  fr: Autorisations
+  ko: 권한
+  th: สิทธิ์
+  vi: Quyền
+  it: Autorizzazioni
+  pl: Uprawnienia
+  uk: Дозволи
+props.owner:
+  en: Owner
+  zh-TW: 擁有者
+  zh-CN: 所有者
+  de: Eigentümer
+  es: Propietario
+  pt-BR: Proprietário
+  ja: 所有者
+  ru: Владелец
+  fr: Propriétaire
+  ko: 소유자
+  th: เจ้าของ
+  vi: Chủ sở hữu
+  it: Proprietario
+  pl: Właściciel
+  uk: Власник
+props.owner_group:
+  en: Group
+  zh-TW: 所屬群組
+  zh-CN: 所属组
+  de: Gruppe
+  es: Grupo
+  pt-BR: Grupo
+  ja: グループ
+  ru: Группа
+  fr: Groupe
+  ko: 그룹
+  th: กลุ่ม
+  vi: Nhóm
+  it: Gruppo
+  pl: Grupa
+  uk: Група
+props.hard_links:
+  en: Hard links
+  zh-TW: 硬連結數
+  zh-CN: 硬链接数
+  de: Harte Links
+  es: Enlaces duros
+  pt-BR: Links rígidos
+  ja: ハードリンク数
+  ru: Жёсткие ссылки
+  fr: Liens en dur
+  ko: 하드 링크 수
+  th: ฮาร์ดลิงก์
+  vi: Liên kết cứng
+  it: Collegamenti fisici
+  pl: Dowiązania twarde
+  uk: Жорсткі посилання
+props.inode:
+  en: Inode
+  zh-TW: Inode
+  zh-CN: Inode
+  de: Inode
+  es: Inode
+  pt-BR: Inode
+  ja: Inode
+  ru: Inode
+  fr: Inode
+  ko: Inode
+  th: Inode
+  vi: Inode
+  it: Inode
+  pl: Inode
+  uk: Inode
+props.media:
+  en: Media
+  zh-TW: 媒體
+  zh-CN: 媒体
+  de: Medien
+  es: Medios
+  pt-BR: Mídia
+  ja: メディア
+  ru: Мультимедиа
+  fr: Média
+  ko: 미디어
+  th: สื่อ
+  vi: Phương tiện
+  it: Media
+  pl: Multimedia
+  uk: Медіа
 # ─── Tab dragging
 split.drop_here:
   en: Drop to open “%{name}” side by side
