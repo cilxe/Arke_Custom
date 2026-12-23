@@ -667,8 +667,11 @@ fn the_window_fits_its_content_and_remembers_its_place(cx: &mut TestAppContext) 
     ready(cx, &view);
     cx.run_until_parked();
     let (height, user) = view.update(cx, |v, _| v.height_for_test());
-    // As tall as what it shows: no longer capped below the screen's height.
-    assert!((440.0..=760.0).contains(&height), "fits: {height}");
+    // As tall as what it shows: no longer capped below the screen's height. The
+    // Details card under the grid makes it taller than the old 760, and whether
+    // its fields have loaded yet varies by machine, so the bound is the room
+    // `fit_window` allows (1000 less the screen margin), not a fixed height.
+    assert!((440.0..=928.0).contains(&height), "fits: {height}");
     assert!(!user);
 
     cx.update(|_, cx| {
