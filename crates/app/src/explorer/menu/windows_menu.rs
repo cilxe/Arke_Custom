@@ -41,6 +41,18 @@ impl ContextMenu {
         gone
     }
 
+    /// The program of the pinned commands `keys` is not on this PC any more: their rows go, not
+    /// greyed as one of a program that is there but adds nothing for these items. One the whole
+    /// Windows menu has is still shown ([`Self::read_pin`]). The pinned setting is not touched.
+    pub(super) fn drop_absent(&mut self, keys: &[String]) {
+        self.coming.retain(|key| !keys.contains(key));
+        self.apart.retain(|key| !keys.contains(key));
+        self.gone_pins.retain(|key| !keys.contains(key));
+        if self.pending.as_ref().is_some_and(|key| keys.contains(key)) {
+            self.pending = None;
+        }
+    }
+
     /// The row of pinned command `key` as read: from the whole Windows menu once it's in, until
     /// then from the sources read on their own.
     pub(super) fn read_pin(&self, key: &str) -> Option<&MenuEntry> {
@@ -618,12 +630,21 @@ impl Explorer {
                 filling = shell_menu.filling.iter().map(|(ix, _)| *ix).collect();
                 menu.left_filling.clone_from(&filling);
                 menu.shell_session = Some(shell_menu.session);
+                menu.start_pin_offered = SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .start_pin_enabled
+                    && crate::start_pin::available();
                 let pinned = &SettingsStore::global(cx).read(cx).settings.menu_pinned;
-                let entries: Vec<MenuEntry> =
-                    without_duplicates(shell_menu.entries, &menu.ours(), pinned)
-                        .into_iter()
-                        .map(|e| MenuEntry::from_shell_in(e, &[], None))
-                        .collect();
+                let entries: Vec<MenuEntry> = without_duplicates(
+                    shell_menu.entries,
+                    &menu.ours(),
+                    pinned,
+                    menu.start_pin_offered,
+                )
+                .into_iter()
+                .map(|e| MenuEntry::from_shell_in(e, &[], None))
+                .collect();
                 menu.whole_partial = shell_menu.partial && !has_unread(&entries);
                 if entries.is_empty() {
                     hint = false;
@@ -800,16 +821,90 @@ impl Explorer {
         cx.notify();
     }
 
+    /// "Pin to Start" / "Unpin from Start" of the Windows menu, run through Explorer
+    /// (`start_pin.rs`) instead of in the menu's session, which Windows would refuse
+    /// (#344). The menu's `sessions` are released, as its command isn't run there. Each
+    /// target in turn on a background thread; success is silent, a failure toasts which of
+    /// the three shapes it was, with the file's name (the detail goes to the log).
+    pub(super) fn start_pin_files(
+        &mut self,
+        targets: &[(PathBuf, bool)],
+        pin: bool,
+        sessions: impl Iterator<Item = u64>,
+        cx: &mut Context<Self>,
+    ) {
+        for session in sessions {
+            self.services.shell.release_shell_menu(session);
+        }
+        // The folder background's menu has no targets; its pin would be the folder itself.
+        let mut files: Vec<PathBuf> = targets.iter().map(|(path, _)| path.clone()).collect();
+        if files.is_empty()
+            && let Some(folder) = self.current_path()
+        {
+            files.push(folder.to_path_buf());
+        }
+        let offered = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .start_pin_enabled
+            && crate::start_pin::available();
+        let tx = self.events_tx.clone();
+        spawn_thread("start-pin", move || {
+            for file in files {
+                let name = file.file_name().map_or_else(
+                    || file.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                let result = if offered {
+                    crate::start_pin::invoke(&file, pin)
+                } else {
+                    // A pinned row clicked after the setting went off (or in a build
+                    // without the bridge): say so instead of letting Windows refuse.
+                    Err(crate::platform::start_pin::Failure {
+                        kind: crate::platform::start_pin::FailureKind::Registration,
+                        detail: "Pin to Start is not offered (setting off or no bridge DLL)".into(),
+                        hresult: 0x8007_0005_u32.cast_signed(),
+                    })
+                };
+                if let Err(err) = result {
+                    log::warn!(
+                        "start-pin: {} {} failed: {err}",
+                        if pin { "pinning" } else { "unpinning" },
+                        file.display()
+                    );
+                    let text = match err.kind {
+                        crate::platform::start_pin::FailureKind::Registration => {
+                            t!("error.start_pin_registration", name = name)
+                        }
+                        crate::platform::start_pin::FailureKind::Timeout => {
+                            t!("error.start_pin_timeout", name = name)
+                        }
+                        crate::platform::start_pin::FailureKind::Unsupported => {
+                            t!("error.start_pin_unsupported", name = name)
+                        }
+                    }
+                    .into_owned();
+                    let _ = tx.send(AppEvent::Notice(Err(text)));
+                }
+            }
+        });
+        cx.notify();
+    }
+
     /// Runs a Windows menu item on a background STA thread; some commands open windows. Then
-    /// releases the menu's `others`.
+    /// releases the menu's `others`. `at`: the items the menu was of, and where it opened. Any
+    /// command may be "Always keep on this device", which Windows runs without telling Arke, so
+    /// the items' cloud marks are read again once it is done.
     pub(super) fn invoke_shell_menu(
         &self,
         session: u64,
         id: u32,
         others: Vec<u64>,
-        position: Point<Pixels>,
+        at: (&[(PathBuf, bool)], Point<Pixels>),
         window: &Window,
     ) {
+        let (targets, position) = at;
+        let items: Vec<PathBuf> = targets.iter().map(|(path, _)| path.clone()).collect();
         let scale = window.scale_factor();
         let client = (
             (f32::from(position.x) * scale).round() as i32,
@@ -830,8 +925,10 @@ impl Explorer {
                 // "Pin to Quick Access" is one of these commands (#1735): read the pins now and
                 // once more a moment later, not only when the window is activated.
                 let _ = tx.send(AppEvent::ShellCommandDone);
+                let _ = tx.send(AppEvent::CloudPinned(items.clone()));
                 std::thread::sleep(crate::quick_access::AFTER_COMMAND_AGAIN);
                 let _ = tx.send(AppEvent::ShellCommandDone);
+                let _ = tx.send(AppEvent::CloudPinned(items));
             }
         });
     }
@@ -895,11 +992,12 @@ fn remember_rows(kind: &'static str, count: usize, cx: &mut Context<Explorer>) {
     });
 }
 
-/// Windows menu items that are of no use outside File Explorer. Pinning to Start only works from
-/// there: to any other program Windows answers "access denied" (#344), and Files hides it too. A
-/// file's "Add to Favorites" adds it to File Explorer's Home, so in Arke, which has favorites of
-/// its own, it looked as if nothing happened (#666).
-const EXPLORER_ONLY_VERBS: &[&str] = &["pintostartscreen", "unpinfromstartscreen", "pintohomefile"];
+/// Windows menu items that are of no use outside File Explorer. A file's "Add to Favorites"
+/// adds it to File Explorer's Home, so in Arke, which has favorites of its own, it looked as
+/// if nothing happened (#666). "Pin to Start" used to be filtered with it — Windows answers
+/// "access denied" to any caller but Explorer (#344) — and is now run through Explorer
+/// instead (`start_pin.rs`), so it stays while the setting offers it (`covered_verbs`).
+const EXPLORER_ONLY_VERBS: &[&str] = &["pintohomefile"];
 
 /// Windows' submenus Arke's menu may have its own of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1006,8 +1104,9 @@ fn without_duplicates(
     shell: Vec<ShellMenuEntry>,
     ours: &[MenuEntry],
     pinned: &[String],
+    start_pin_offered: bool,
 ) -> Vec<ShellMenuEntry> {
-    let verbs = covered_verbs(ours);
+    let verbs = covered_verbs(ours, start_pin_offered);
     let classic: Vec<String> = shell
         .iter()
         .filter_map(|e| match e {
@@ -1116,7 +1215,7 @@ pub(super) fn repeats_rows(
 
 /// The canonical verbs of Windows' rows Arke's menu (`ours`) has its own of, and of the ones only
 /// File Explorer may run.
-fn covered_verbs(ours: &[MenuEntry]) -> Vec<&'static str> {
+fn covered_verbs(ours: &[MenuEntry], start_pin_offered: bool) -> Vec<&'static str> {
     use MenuCommand as C;
     let open_with: &[&str] = if has_submenu(ours, super::open_with::OPEN_WITH) {
         &["openas"]
@@ -1135,7 +1234,7 @@ fn covered_verbs(ours: &[MenuEntry]) -> Vec<&'static str> {
             C::OpenInNewTab => &["opennewtab"][..],
             C::Cut => &["cut"][..],
             C::Copy => &["copy"][..],
-            C::Paste => &["paste"][..],
+            C::Paste | C::PasteInto => &["paste"][..],
             C::Refresh => &["refresh"][..],
             C::Rename => &["rename"][..],
             C::Delete => &["delete"][..],
@@ -1147,6 +1246,13 @@ fn covered_verbs(ours: &[MenuEntry]) -> Vec<&'static str> {
         })
         .chain(open_with)
         .chain(EXPLORER_ONLY_VERBS)
+        // Pin/Unpin to Start stay only while Arke can run them through Explorer; otherwise
+        // they are covered like the Explorer-only verbs above.
+        .chain(if start_pin_offered {
+            &[][..]
+        } else {
+            &[crate::start_pin::PIN_VERB, crate::start_pin::UNPIN_VERB][..]
+        })
         .copied()
         .collect()
 }
@@ -1237,7 +1343,7 @@ impl ContextMenu {
         }
         let hint = self.pin_hint;
         let recalled = self.recalled();
-        let covered = covered_verbs(&self.ours());
+        let covered = covered_verbs(&self.ours(), self.start_pin_offered);
         let Some(children) = shell_rows_mut(
             self.expanded,
             self.shell_slot,
@@ -1737,7 +1843,7 @@ mod duplicate_tests {
             arke_new(),
         ];
         // Windows' "Open with" goes only beside Arke's "Open with" submenu (#821, below).
-        let kept = without_duplicates(windows_menu(), &ours, &[]);
+        let kept = without_duplicates(windows_menu(), &ours, &[], true);
         assert_eq!(
             labels(&kept),
             [
@@ -1750,7 +1856,7 @@ mod duplicate_tests {
         );
         // A row of Windows' "New" pinned to the top comes from there, so "New" stays.
         let pinned = ["Nouveau › Dossier".to_owned()];
-        let kept = without_duplicates(windows_menu(), &ours, &pinned);
+        let kept = without_duplicates(windows_menu(), &ours, &pinned, true);
         assert!(labels(&kept).contains(&"Nouveau"));
     }
 
@@ -1767,14 +1873,14 @@ mod duplicate_tests {
                 shell_submenu("Tools", Vec::new()),
             ]
         };
-        let kept = without_duplicates(empty(), &ours, &[]);
+        let kept = without_duplicates(empty(), &ours, &[], true);
         assert_eq!(labels(&kept), ["Nuevo", "Tools"]);
         let full = vec![shell_submenu(
             "Nuevo",
             vec![shell_item("Carpeta", Some("NewFolder"))],
         )];
-        assert!(without_duplicates(full, &ours, &[]).is_empty());
-        let kept = without_duplicates(empty(), &ours, &[]);
+        assert!(without_duplicates(full, &ours, &[], true).is_empty());
+        let kept = without_duplicates(empty(), &ours, &[], true);
         assert_eq!(labels(&kept), ["Tools"]);
     }
 
@@ -1790,20 +1896,29 @@ mod duplicate_tests {
             shell_item("Scan", Some(other)),
             shell_item("New Folder", None),
         ];
-        let kept = without_duplicates(menu, &[], &[]);
+        let kept = without_duplicates(menu, &[], &[], true);
         assert_eq!(labels(&kept), ["Scan", "Scan", "New Folder"]);
     }
 
-    /// File Explorer's own favorites and Start menu aren't offered (#344, #666); a folder's "Pin
-    /// to Quick access" is.
+    /// File Explorer's own favorites aren't offered (#666); a folder's "Pin to Quick access"
+    /// is, and so are Pin/Unpin to Start while Arke runs them through Explorer — and only
+    /// then (#344).
     #[test]
     fn what_only_explorer_shows_goes() {
-        let menu = vec![
-            shell_item("Pin to Start", Some("pintostartscreen")),
-            shell_item("Add to Favorites", Some("pintohomefile")),
-            shell_item("Pin to Quick access", Some("pintohome")),
-        ];
-        let kept = without_duplicates(menu, &[], &[]);
+        let menu = || {
+            vec![
+                shell_item("Pin to Start", Some("pintostartscreen")),
+                shell_item("Unpin from Start", Some("unpinfromstartscreen")),
+                shell_item("Add to Favorites", Some("pintohomefile")),
+                shell_item("Pin to Quick access", Some("pintohome")),
+            ]
+        };
+        let kept = without_duplicates(menu(), &[], &[], true);
+        assert_eq!(
+            labels(&kept),
+            ["Pin to Start", "Unpin from Start", "Pin to Quick access"]
+        );
+        let kept = without_duplicates(menu(), &[], &[], false);
         assert_eq!(labels(&kept), ["Pin to Quick access"]);
     }
 
@@ -1822,11 +1937,11 @@ mod duplicate_tests {
             menu
         };
         let rows = ["Extract here", "Extract to…"];
-        assert_eq!(labels(&without_duplicates(menu(&[]), &[], &[])), rows);
-        let kept = without_duplicates(menu(&["Test archive"]), &[], &[]);
+        assert_eq!(labels(&without_duplicates(menu(&[]), &[], &[], true)), rows);
+        let kept = without_duplicates(menu(&["Test archive"]), &[], &[], true);
         assert!(labels(&kept).contains(&"Bandizip"));
         let pinned = ["Bandizip › Extract here".to_owned()];
-        let kept = without_duplicates(menu(&[]), &[], &pinned);
+        let kept = without_duplicates(menu(&[]), &[], &pinned, true);
         assert!(labels(&kept).contains(&"Bandizip"));
     }
 
@@ -1848,7 +1963,7 @@ mod duplicate_tests {
             shell_submenu("Tools", rows(&["A"])),
             shell_submenu("Tools", rows(&["B"])),
         ];
-        let kept = without_duplicates(menu, &[], &[]);
+        let kept = without_duplicates(menu, &[], &[], true);
         assert_eq!(labels(&kept), ["Bandizip", "Share", "Tools", "Tools"]);
         let menu = vec![
             shell_submenu("Bandizip", Vec::new()),
@@ -1856,7 +1971,7 @@ mod duplicate_tests {
             shell_submenu("Zip", Vec::new()),
             shell_submenu("Zip", Vec::new()),
         ];
-        let kept = without_duplicates(menu, &[], &[]);
+        let kept = without_duplicates(menu, &[], &[], true);
         assert_eq!(labels(&kept), ["Bandizip", "Zip"]);
         assert_eq!(submenu_signature(&kept[0]).map(|(_, r)| r.len()), Some(1));
     }
@@ -1870,7 +1985,7 @@ mod duplicate_tests {
         ];
         // A file's menu with Arke's "Open with" submenu (#821): Windows' submenu and its lone
         // "Open with..." go; a submenu without "Choose another app" stays.
-        let kept = without_duplicates(windows_menu(), &ours, &[]);
+        let kept = without_duplicates(windows_menu(), &ours, &[], true);
         assert_eq!(
             labels(&kept),
             ["Give access to", "Nouveau", "Scan with Defender"]
@@ -1881,7 +1996,7 @@ mod duplicate_tests {
     fn rows_arke_hasnt_stay() {
         // A file's menu: no "New" of Arke's, so Windows' stays whatever it is called; Open in
         // Terminal and Open with hidden in Settings, so Windows' stay too.
-        let kept = without_duplicates(windows_menu(), &[], &[]);
+        let kept = without_duplicates(windows_menu(), &[], &[], true);
         assert_eq!(
             labels(&kept),
             [
