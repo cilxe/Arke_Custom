@@ -309,7 +309,9 @@ fn show_in_arke(folder: PathBuf, select: Vec<Arc<str>>, new_tab: bool, cx: &mut 
     };
     let _ = window.update(cx, |workspace, window, cx| {
         if new_tab {
-            workspace.open_tab(folder, usize::MAX, true, window, cx);
+            // Through open_folder_tab, so "one tab per folder" and "jump to a pinned tab"
+            // apply here as they do to any other "open in new tab".
+            workspace.open_folder_tab(folder, usize::MAX, true, window, cx);
         } else {
             workspace.open_external(Target::Folder(folder), select, window, cx);
         }

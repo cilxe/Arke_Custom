@@ -404,6 +404,7 @@ impl Render for Properties {
         crate::a11y::sync(window);
         crate::redraw::drawing(cx.entity_id());
         self.sync_rename_keys(window, cx);
+        self.sync_field_menu_keys(window, cx);
         // Screen readers (and the taskbar) name the window by its title: it follows a rename, as
         // the title bar drawn below does.
         let title = window_title(&self.targets);
@@ -418,7 +419,7 @@ impl Render for Properties {
             let (hero, hero_h) = self.hero(cx);
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
-            let time = self.time_card();
+            let time = self.time_card(cx);
             // A drive has no attributes to set here, nor has anything in an archive.
             let settable = !self.is_drive() && !self.is_archived();
             let security = settable.then(|| self.security_card(cx));
@@ -489,12 +490,19 @@ impl Render for Properties {
                     )
                     .when(right_h > 0., |d| d.child(right))
             };
+            // The Details card under the grid, as wide as it: its field names and
+            // values are the longest in the window.
+            let details = self.details_card(cx);
+            if let Some((_, height)) = &details {
+                estimate += height + EST_GAP;
+            }
             div()
                 .flex()
                 .flex_col()
                 .gap(theme::s_12())
                 .child(hero)
                 .child(grid)
+                .children(details.map(|(card, _)| card))
                 .into_any_element()
         } else {
             estimate += 120.;
@@ -543,12 +551,18 @@ impl Render for Properties {
                             .id("props-scroll")
                             .size_full()
                             .overflow_y_scroll()
+                            .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, _, cx| {
+                                    this.close_field_menu(cx);
+                                },
+                            ))
                             .p(theme::s_16())
                             .child(body),
                     ),
             )
             .child(self.footer(cx))
             .children(self.rename_question(window, cx))
+            .children(self.field_menu_keys(cx))
+            .children(self.field_menu_scrim(window, cx))
             // Over everything: the edges that resize the window where the system doesn't.
             .children(crate::chrome::resize_frame(window))
     }

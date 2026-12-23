@@ -31,7 +31,7 @@ use rust_i18n::t;
 
 use crate::explorer::{Services, spawn_thread};
 use crate::settings::SettingsStore;
-use crate::shell::{FileDetails, FileOp, Place};
+use crate::shell::{DetailGroup, FileDetails, FileOp, Place};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
@@ -47,7 +47,7 @@ mod view;
 mod window;
 
 use count::{Fast, coalesce, count_space, service_profiles, table_reader};
-use read::read_items;
+use read::{read_details, read_items};
 
 pub(crate) use read::on_disk_of;
 pub(crate) use window::open;
@@ -162,6 +162,32 @@ pub(crate) enum HashState {
     Failed(String),
 }
 
+/// Where the Details card stands for the single file shown; no card at all (several
+/// items, a folder, a drive, an archive, a shortcut, a cloud placeholder, a remote path)
+/// is `Properties::details` being `None` instead.
+enum DetailsState {
+    /// Being read in the background.
+    Loading,
+    /// Read: its groups, in order.
+    Ready(Vec<DetailGroup>),
+    /// Read, and there is nothing to show.
+    None,
+}
+
+/// The right-click menu of a field: copy its value, its name, or both.
+struct FieldMenu {
+    /// The field's name as shown.
+    label: String,
+    /// Its value as shown (the whole of it, where the row cuts it short).
+    value: String,
+    /// Where it was opened, in window coordinates.
+    position: gpui::Point<gpui::Pixels>,
+    /// Row chosen with the arrow keys (0, 1 or 2); Enter runs it.
+    highlighted: Option<usize>,
+    /// The window it is drawn in (`popup.rs`).
+    popup: crate::popup::Single,
+}
+
 /// What background work reports back.
 enum Msg {
     Loaded(Box<Loaded>),
@@ -184,6 +210,13 @@ enum Msg {
     TableTime(String, crate::settings::TableTime),
     /// An action from the quick row that failed.
     Action(Result<(), String>),
+    /// The full details of the file at this path, read in the background; `None` groups
+    /// mean no Details card for it after all (a cloud placeholder, a link to a folder...),
+    /// an empty list the card's empty state.
+    Details {
+        path: PathBuf,
+        groups: Option<Vec<DetailGroup>>,
+    },
 }
 
 pub(crate) struct Properties {
@@ -197,6 +230,16 @@ pub(crate) struct Properties {
     /// The items asked about, with whether each is a folder.
     targets: Vec<(PathBuf, bool)>,
     loaded: Option<Loaded>,
+    /// The Details card, when the single file shown has one (see [`DetailsState`]).
+    details: Option<DetailsState>,
+    /// The open right-click menu of a field, if any.
+    field_menu: Option<FieldMenu>,
+    /// The field menu's keys: its element in this window takes the keyboard while the
+    /// menu is open, so the arrows, Enter and Esc work in it. No Tab stop: the fields
+    /// are not controls.
+    menu_focus: FocusHandle,
+    /// Whether the open field menu has taken the keyboard yet.
+    menu_keys: bool,
     name_input: Entity<TextInput>,
     /// The name as it is on disk (what the box goes back to on Esc).
     name: String,
@@ -238,6 +281,27 @@ impl Drop for Properties {
         self.cancel.store(true, Ordering::Relaxed);
         self.hash_cancel.store(true, Ordering::Relaxed);
     }
+}
+
+/// The single file whose full details the Details card shows, from what is known before
+/// reading it: not several items, a folder, a drive root, anything in an archive, a
+/// shortcut (its target has a window of its own), or a remote path. A cloud placeholder
+/// and a symbolic link are settled by the read itself (`read_details`).
+fn details_target(targets: &[(PathBuf, bool)]) -> Option<PathBuf> {
+    let [(path, is_dir)] = targets else {
+        return None;
+    };
+    if *is_dir
+        || is_drive_root(path)
+        || arke_core::archive_path::in_archive(path)
+        || arke_core::site::off_disk(path)
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
+        return None;
+    }
+    Some(path.clone())
 }
 
 /// `C:\` for `C:\a\b`; `None` for paths without a drive (servers, relative paths).
@@ -286,7 +350,8 @@ impl Properties {
         let input_focus = name_input.read(cx).focus_handle(cx);
         let user_sized = SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .properties_window
             .as_ref()
             .is_some_and(|p| p.height.is_some());
@@ -313,6 +378,13 @@ impl Properties {
                 window.refresh();
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.bounds_changed(window, cx)),
+            // A field's right-click menu closes when the window goes to the background,
+            // as Windows' own menus do.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.close_field_menu(cx);
+                }
+            }),
             // A control that goes away with the keyboard on it (Unblock once done, Stop once the
             // count ends) leaves nothing focused, and then Tab has nowhere to start: the window
             // takes the keyboard back (#795).
@@ -323,7 +395,7 @@ impl Properties {
         ];
         // Whether the folder is a favorite (its action's label), and the size units.
         subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
-        let this = Self {
+        let mut this = Self {
             services,
             index: crate::global_search::GlobalSearch::local_service(cx),
             table_times: crate::settings::SettingsStore::global(cx)
@@ -334,6 +406,10 @@ impl Properties {
             focus,
             targets,
             loaded: None,
+            details: None,
+            field_menu: None,
+            menu_focus: cx.focus_handle(),
+            menu_keys: false,
             name_input,
             name,
             rename: rename::Rename::default(),
@@ -379,7 +455,7 @@ impl Properties {
 
     // ───────────────────────────── Reading ─────────────────────────────
 
-    fn start_loading(&self) {
+    fn start_loading(&mut self) {
         let services = self.services.clone();
         let index = self.index.clone();
         let table_times = self.table_times.clone();
@@ -397,6 +473,18 @@ impl Properties {
                 let _ = tx.send(Msg::Loaded(Box::new(loaded)));
             });
             return;
+        }
+        // The full details of a single file, read beside the rest: the property handlers
+        // (Windows) or `ffprobe` and the photo header (Linux) can take a while, and the
+        // card says so until they answer. What only the read can tell (a cloud
+        // placeholder, a link to a folder) hides the card again when it answers.
+        if let Some(path) = details_target(&self.targets) {
+            self.details = Some(DetailsState::Loading);
+            let (details_services, details_tx) = (services.clone(), tx.clone());
+            spawn_thread("properties-details", move || {
+                let groups = read_details(&details_services, &path);
+                let _ = details_tx.send(Msg::Details { path, groups });
+            });
         }
         // The count needs the rows, the details and the cluster size, nothing else: it starts the
         // moment `read_items` has them, on its own thread, not after the picture, the program and
@@ -495,6 +583,22 @@ impl Properties {
                 Err(error) => self.unblock_error = Some(error),
             },
             Msg::Action(result) => self.action_error = result.err(),
+            Msg::Details { path, groups } => {
+                // The window shows another file now (renamed while reading): dropped.
+                if self
+                    .targets
+                    .first()
+                    .is_some_and(|(shown, _)| *shown == path)
+                {
+                    self.details = groups.map(|groups| {
+                        if groups.is_empty() {
+                            DetailsState::None
+                        } else {
+                            DetailsState::Ready(groups)
+                        }
+                    });
+                }
+            }
         }
         cx.notify();
     }

@@ -5,20 +5,25 @@ use arke_core::dirsize::Category;
 use arke_core::filetype::FileKind;
 use arke_core::format::format_size;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, SharedString, Window, div, prelude::*, px, relative, svg,
+    AnimationExt as _, AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative, svg,
 };
 use rust_i18n::t;
 
-use super::{Counting, Drive, EST_GAP, EST_HEADING, HashState, Properties, Tri};
+use super::{
+    Counting, DetailsState, Drive, EST_GAP, EST_HEADING, FieldMenu, HashState, Properties, Tri,
+};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{CheckState, Checkbox};
+use crate::components::{CheckState, Checkbox, MenuRow};
 use crate::keynav::KeyStop as _;
 use crate::shell::{ATTR_HIDDEN, ATTR_READONLY};
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 
 /// Width of the labels in the rows.
 const LABEL_W: gpui::Pixels = px(100.);
+/// Width of the labels in the Details card, whose field names are longer.
+const DETAIL_LABEL_W: gpui::Pixels = px(160.);
 
 /// A row of a card, with the height it is drawn at (to size the window).
 struct CardRow {
@@ -28,8 +33,35 @@ struct CardRow {
 
 const ROW_H: f32 = 42.;
 
+impl CardRow {
+    /// The row with a right-click menu to copy the field: its value, its name, or both.
+    /// The left click is the row's own (a link still goes where it went); the right one
+    /// only opens the menu. No Tab stop is added: a field is not a control.
+    fn copyable(self, label: String, value: String, cx: &mut Context<Properties>) -> Self {
+        let height = self.height;
+        Self {
+            element: div()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_field_menu(label.clone(), value.clone(), event.position, cx);
+                    }),
+                )
+                .child(self.element)
+                .into_any_element(),
+            height,
+        }
+    }
+}
+
 /// The row layout of every card: label on the left, the value (and what goes with it) after it.
 fn field(label: String, value: AnyElement, height: f32) -> CardRow {
+    field_w(label, value, height, LABEL_W)
+}
+
+/// [`field`] with the label column `label_w` wide.
+fn field_w(label: String, value: AnyElement, height: f32, label_w: gpui::Pixels) -> CardRow {
     // What's on the right is read with the row's label ("Size, 3 B"; "Location, C:\...").
     let a11y = crate::a11y::active();
     CardRow {
@@ -45,7 +77,7 @@ fn field(label: String, value: AnyElement, height: f32) -> CardRow {
             })
             .child(
                 div()
-                    .w(LABEL_W)
+                    .w(label_w)
                     .flex_none()
                     .text_size(theme::fs_13())
                     .text_color(theme::text_muted())
@@ -265,6 +297,7 @@ impl Properties {
         for info in self.info_rows().into_iter().filter(|r| !r.time) {
             let id = info.id;
             let stoppable = info.stoppable;
+            let (label, shown) = (info.label.clone(), info.value.clone());
             let value: AnyElement = match info.link {
                 Some(path) => div()
                     .id(id)
@@ -302,10 +335,16 @@ impl Properties {
                     ))
                 })
                 .into_any_element();
-            rows.push(field(info.label, value, ROW_H));
+            let row = field(info.label, value, ROW_H);
+            // A row without a name (a count of what couldn't be read) has no field to copy.
+            rows.push(if label.is_empty() {
+                row
+            } else {
+                row.copyable(label, shown, cx)
+            });
         }
         if let Some(drive) = self.loaded.as_ref().and_then(|l| l.drive.clone()) {
-            rows.extend(Self::drive_rows(&drive));
+            rows.extend(Self::drive_rows(&drive, cx));
         }
         if let Some(row) = self.opens_with_row(cx) {
             rows.push(row);
@@ -342,6 +381,7 @@ impl Properties {
         cx: &mut Context<Self>,
     ) -> CardRow {
         let shown = target.display().to_string();
+        let copy = (label.clone(), shown.clone());
         field(
             label,
             div()
@@ -360,9 +400,10 @@ impl Properties {
                 .into_any_element(),
             ROW_H + 8.,
         )
+        .copyable(copy.0, copy.1, cx)
     }
 
-    fn drive_rows(drive: &Drive) -> Vec<CardRow> {
+    fn drive_rows(drive: &Drive, cx: &mut Context<Self>) -> Vec<CardRow> {
         let used = drive.total.saturating_sub(drive.free);
         let fraction = if drive.total == 0 {
             0.
@@ -394,18 +435,22 @@ impl Properties {
             ("props-drive-free", t!("props.free"), drive.free),
             ("props-drive-total", t!("props.capacity"), drive.total),
         ] {
-            rows.push(field(
-                label.into_owned(),
-                text_value(id, Self::size_text(bytes)),
-                ROW_H,
-            ));
+            let (label, shown) = (label.into_owned(), Self::size_text(bytes));
+            rows.push(
+                field(label.clone(), text_value(id, shown.clone()), ROW_H)
+                    .copyable(label, shown, cx),
+            );
         }
         if !drive.file_system.is_empty() {
-            rows.push(field(
-                t!("props.file_system").into_owned(),
-                text_value("props-file-system", drive.file_system.clone()),
-                ROW_H,
-            ));
+            let label = t!("props.file_system").into_owned();
+            rows.push(
+                field(
+                    label.clone(),
+                    text_value("props-file-system", drive.file_system.clone()),
+                    ROW_H,
+                )
+                .copyable(label, drive.file_system.clone(), cx),
+            );
         }
         rows
     }
@@ -418,9 +463,12 @@ impl Properties {
             .as_ref()
             .and_then(|l| l.app.clone())
             .unwrap_or_else(|| t!("props.no_app").into_owned());
-        Some(field(
-            t!("props.opens_with").into_owned(),
-            div()
+        let label = t!("props.opens_with").into_owned();
+        let shown = app.clone();
+        Some(
+            field(
+                label.clone(),
+                div()
                 .flex()
                 .items_center()
                 .gap(theme::s_8())
@@ -436,22 +484,32 @@ impl Properties {
                         .text_color(theme::text())
                         .child(app),
                 )
-                .child(button(
-                    "props-change-app",
-                    t!("props.change"),
-                    cx.listener(|this, _: &ClickEvent, window, _| this.change_default_app(window)),
-                ))
+                // Only where the system has a chooser to change the default app with.
+                .children(self.services.shell.sets_default_app().then(|| {
+                    button(
+                        "props-change-app",
+                        t!("props.change"),
+                        cx.listener(|this, _: &ClickEvent, window, _| {
+                            this.change_default_app(window);
+                        }),
+                    )
+                }))
                 .into_any_element(),
-            ROW_H + 4.,
-        ))
+                ROW_H + 4.,
+            )
+            .copyable(label, shown, cx),
+        )
     }
 
-    pub(super) fn time_card(&self) -> Option<(AnyElement, f32)> {
+    pub(super) fn time_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
         let rows: Vec<CardRow> = self
             .info_rows()
             .into_iter()
             .filter(|r| r.time)
-            .map(|r| field(r.label, text_value(r.id, r.value), ROW_H))
+            .map(|r| {
+                field(r.label.clone(), text_value(r.id, r.value.clone()), ROW_H)
+                    .copyable(r.label, r.value, cx)
+            })
             .collect();
         (!rows.is_empty()).then(|| card(Icon::Clock, t!("props.times").into_owned(), rows))
     }
@@ -532,7 +590,12 @@ impl Properties {
         } else {
             ROW_H
         };
-        Some(field("SHA-256".to_owned(), value, height))
+        let row = field("SHA-256".to_owned(), value, height);
+        // The raw hex, as the Copy button copies it, not the two lines it is drawn in.
+        Some(match &self.hash {
+            HashState::Done(hex) => row.copyable("SHA-256".to_owned(), hex.clone(), cx),
+            _ => row,
+        })
     }
 
     pub(super) fn security_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
@@ -796,5 +859,299 @@ impl Properties {
             });
         }
         Some(card(Icon::Sort, t!("props.space").into_owned(), rows))
+    }
+}
+
+impl Properties {
+    /// The Details card, under the grid and as wide as it: the file's full details
+    /// grouped as the system lists them, read-only. `None` when the item shown has no
+    /// such card (several items, a folder, a drive, an archive, a shortcut, a cloud
+    /// placeholder, a remote path).
+    pub(super) fn details_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        let rows = match self.details.as_ref()? {
+            DetailsState::Loading => vec![wide(
+                div()
+                    .id("props-details-loading")
+                    .debug_selector(|| "props-details-loading".to_owned())
+                    .a11y_row_text(t!("props.calculating").into_owned().into())
+                    .text_size(theme::fs_13())
+                    .text_color(theme::text_muted())
+                    .child(t!("props.calculating").into_owned())
+                    .into_any_element(),
+                ROW_H,
+            )],
+            DetailsState::None => vec![wide(
+                div()
+                    .id("props-details-none")
+                    .debug_selector(|| "props-details-none".to_owned())
+                    .a11y_row_text(t!("props.details_none").into_owned().into())
+                    .text_size(theme::fs_13())
+                    .text_color(theme::text_muted())
+                    .child(t!("props.details_none").into_owned())
+                    .into_any_element(),
+                ROW_H,
+            )],
+            DetailsState::Ready(groups) => {
+                let mut rows = Vec::new();
+                let mut ix = 0usize;
+                for group in groups {
+                    if !group.name.is_empty() {
+                        rows.push(CardRow {
+                            element: div()
+                                .px(theme::s_16())
+                                .pt(theme::s_12())
+                                .pb(theme::s_4())
+                                .text_size(theme::fs_12())
+                                .font_weight(theme::FW_STRONG)
+                                .text_color(theme::text_muted())
+                                .child(group.name.clone())
+                                .into_any_element(),
+                            height: 34.,
+                        });
+                    }
+                    for row in &group.rows {
+                        // The height it is drawn at, near enough to size the window: a
+                        // long value (and a long name) wraps to more lines.
+                        let lines = (row.value.chars().count().div_ceil(42))
+                            .max(row.name.chars().count().div_ceil(24))
+                            .max(1);
+                        let height = ROW_H + (lines - 1) as f32 * 18.;
+                        let value = div()
+                            .id(("props-detail", ix))
+                            .debug_selector(move || format!("props-detail-{ix}"))
+                            .a11y_row_text(row.value.clone().into())
+                            .min_w_0()
+                            .text_size(theme::fs_13())
+                            .text_color(theme::text())
+                            .child(row.value.clone())
+                            .into_any_element();
+                        rows.push(
+                            field_w(row.name.clone(), value, height, DETAIL_LABEL_W).copyable(
+                                row.name.clone(),
+                                row.value.clone(),
+                                cx,
+                            ),
+                        );
+                        ix += 1;
+                    }
+                }
+                rows
+            }
+        };
+        Some(card(Icon::ViewList, t!("props.details").into_owned(), rows))
+    }
+
+    /// Opens a field's right-click menu at `position` (window coordinates).
+    pub(super) fn open_field_menu(
+        &mut self,
+        label: String,
+        value: String,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.field_menu = Some(FieldMenu {
+            label,
+            value,
+            position,
+            highlighted: None,
+            popup: crate::popup::Single::new(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_field_menu(&mut self, cx: &mut Context<Self>) {
+        if self.field_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Copies the open menu's field: its value (0), its name (1), or both as
+    /// `name: value` (2). Quiet when it works; a failure shows as the quick actions'
+    /// failures do.
+    fn copy_field(&mut self, which: usize, cx: &mut Context<Self>) {
+        let Some(menu) = self.field_menu.take() else {
+            return;
+        };
+        let text = match which {
+            0 => menu.value,
+            1 => menu.label,
+            _ => format!("{}: {}", menu.label, menu.value),
+        };
+        self.copy_text(text);
+        cx.notify();
+    }
+
+    /// The field menu takes the keyboard while it is open (the arrows, Enter and Esc
+    /// are its), and gives it back to the window when it closes.
+    pub(super) fn sync_field_menu_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.field_menu.is_some() {
+            if !std::mem::replace(&mut self.menu_keys, true) {
+                window.focus(&self.menu_focus, cx);
+            }
+        } else if std::mem::take(&mut self.menu_keys) && self.menu_focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn field_menu_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(menu) = self.field_menu.as_mut() {
+            menu.highlighted = Some(match (menu.highlighted, forward) {
+                (None, true) => 0,
+                (None, false) => 2,
+                (Some(row), true) => (row + 1) % 3,
+                (Some(row), false) => (row + 2) % 3,
+            });
+            cx.notify();
+        }
+    }
+
+    /// While the field menu is open, what has its keys in this window: the rows as a
+    /// screen reader is told them, the highlighted one read as focused. Esc closes the
+    /// menu only; the window's own Esc is behind it.
+    pub(super) fn field_menu_keys(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::explorer::{MenuConfirm, MenuDismiss, MenuDown, MenuUp};
+        let menu = self.field_menu.as_ref()?;
+        let active = crate::a11y::active();
+        let told: Vec<AnyElement> = if active {
+            Self::field_menu_labels()
+                .into_iter()
+                .enumerate()
+                .map(|(row, label)| {
+                    div()
+                        .id(("props-field-menu-a11y", row))
+                        .a11y_menu_item(label, true, false, menu.highlighted == Some(row))
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some(
+            div()
+                .id("props-field-menu-keys")
+                .role(gpui::Role::Menu)
+                .children(told)
+                .absolute()
+                .size_0()
+                .key_context("ContextMenu")
+                .track_focus(&self.menu_focus)
+                .on_action(cx.listener(|this, _: &MenuUp, _, cx| {
+                    this.field_menu_step(false, cx);
+                }))
+                .on_action(cx.listener(|this, _: &MenuDown, _, cx| {
+                    this.field_menu_step(true, cx);
+                }))
+                .on_action(cx.listener(|this, _: &MenuConfirm, _, cx| {
+                    if let Some(which) = this.field_menu.as_ref().and_then(|m| m.highlighted) {
+                        this.copy_field(which, cx);
+                    } else {
+                        this.close_field_menu(cx);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &MenuDismiss, _, cx| {
+                    this.close_field_menu(cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
+    fn field_menu_labels() -> [String; 3] {
+        [
+            t!("props.copy_value").into_owned(),
+            t!("props.copy_name").into_owned(),
+            t!("props.copy_name_value").into_owned(),
+        ]
+    }
+
+    /// The field menu, drawn in a window of its own (`popup.rs`); what stays here is
+    /// the scrim that closes it on a click or a scroll elsewhere.
+    pub(super) fn field_menu_scrim(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let menu = self.field_menu.as_mut()?;
+        let at = crate::popup::to_screen(window, menu.position);
+        menu.popup.ensure(
+            || crate::popup::Anchor::At(at.0, at.1),
+            |this: &mut Self| this.field_menu.as_mut().map(|m| &mut m.popup),
+            |this, _, _, cx| Some(this.field_menu_panel(cx)),
+            |this, _, cx| this.close_field_menu(cx),
+            window,
+            cx,
+        );
+        let viewport = window.viewport_size();
+        let scrim = deferred(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .id("props-field-menu-scrim")
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.close_field_menu(cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.close_field_menu(cx);
+                        }),
+                    )
+                    .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, _, cx| {
+                        this.close_field_menu(cx);
+                    })),
+            ),
+        )
+        .with_priority(2);
+        Some(scrim.into_any_element())
+    }
+
+    /// The field menu's rows, drawn in its own window.
+    fn field_menu_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let highlighted = self.field_menu.as_ref().and_then(|m| m.highlighted);
+        let owner = self.field_menu.as_ref().and_then(|m| m.popup.owner());
+        let selectors = ["props-copy-value", "props-copy-name", "props-copy-both"];
+        let mut panel = div()
+            .id("props-field-menu")
+            .role(gpui::Role::Menu)
+            .occlude()
+            .min_w(theme::menu_min_w())
+            .py(theme::menu_inset())
+            .flex()
+            .flex_col()
+            .rounded(theme::r_12())
+            .bg(theme::overlay())
+            .shadow(theme::elev_menu())
+            .ui_font()
+            .text_size(theme::fs_14())
+            .text_color(theme::text());
+        for (which, (label, selector)) in Self::field_menu_labels()
+            .into_iter()
+            .zip(selectors)
+            .enumerate()
+        {
+            panel = panel.child(
+                MenuRow::new(selector, label)
+                    .icon(Icon::Copy)
+                    .highlighted(highlighted == Some(which))
+                    .on_click(crate::popup::listener_in(
+                        owner,
+                        cx,
+                        move |this, _: &ClickEvent, _, cx| this.copy_field(which, cx),
+                    )),
+            );
+        }
+        panel
+            .with_animation(
+                "props-field-menu-appear",
+                crate::motion::menu_enter(),
+                crate::motion::fade_in,
+            )
+            .into_any_element()
     }
 }

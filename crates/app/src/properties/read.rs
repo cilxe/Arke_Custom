@@ -11,7 +11,7 @@ use gpui::RenderImage;
 
 use super::{Drive, Loaded, PhotoMeta, Row, is_drive_root, root_of};
 use crate::explorer::Services;
-use crate::shell::FileDetails;
+use crate::shell::{DetailGroup, FileDetails};
 
 /// The picture is decoded this big (device pixels).
 const HERO_DECODE: u32 = 320;
@@ -171,4 +171,34 @@ pub(crate) fn on_disk_of(entry: &Entry, details: FileDetails, cluster: u64) -> u
         || dirsize::file_on_disk(entry, cluster),
         |bytes| dirsize::round_to_clusters(bytes, cluster),
     )
+}
+
+/// The full details of the single file at `path`, for the Details card. Background
+/// thread. `None`: no card for it after all (gone, a folder, a cloud placeholder that
+/// must not be downloaded for its details, a link to a folder or to nothing readable, a
+/// shortcut). An empty list: the card's empty state (nothing known, or reading failed).
+pub(super) fn read_details(
+    services: &Services,
+    path: &std::path::Path,
+) -> Option<Vec<DetailGroup>> {
+    let entry = services.fs.stat(path).ok()?;
+    // A symbolic link shows what it leads to, as its picture does.
+    let (path, entry) = if crate::media::is_file_link(&entry) {
+        crate::media::link_leads_to(services.shell.as_ref(), services.fs.as_ref(), path)?
+    } else {
+        (path.to_path_buf(), entry)
+    };
+    if entry.is_dir_like()
+        || entry.is_cloud_placeholder()
+        || entry.extension().eq_ignore_ascii_case("lnk")
+    {
+        return None;
+    }
+    match services.shell.file_details_list(&path) {
+        Ok(groups) => Some(groups.unwrap_or_default()),
+        Err(err) => {
+            log::info!("properties: no details of {}: {err}", path.display());
+            Some(Vec::new())
+        }
+    }
 }

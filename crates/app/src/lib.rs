@@ -18,6 +18,8 @@
 //!                               like starting Arke (Settings › "New windows open to")
 //!   arke --search <text>        a new window searching the whole computer for <text>
 //!   arke --restore-explorer     undo the folder handler registration and turn the setting off
+//!   arke --start-pin <path>     pin a file or folder to Start (Windows); exits with the HRESULT
+//!   arke --start-unpin <path>   unpin it from Start (Windows); exits with the HRESULT
 //!   arke --uninstall [--keep-settings] [--quiet] [--dry-run]
 //!                               remove Arke from this PC (see `uninstall.rs`)
 //!   arke --shell-host           (internal) hidden context menu process, see `shell_host.rs`
@@ -91,6 +93,7 @@ mod demo_phone;
 mod disk_turns;
 mod drive_check;
 mod drive_colors;
+mod droppable;
 mod explorer;
 mod external;
 mod file_icons;
@@ -112,6 +115,7 @@ mod layout;
 mod legacy_tools;
 mod localized;
 mod locked_drives;
+mod low_memory;
 mod media;
 mod media_budget;
 mod menu_layout;
@@ -138,20 +142,25 @@ mod prefs;
 mod press_guard;
 mod properties;
 mod quick_access;
+mod recent_watch;
 mod recycle_bin;
 mod redraw;
 mod remote_shell;
 mod resident;
 mod resident_service;
+mod resource_growth;
 mod saved_workspaces;
 mod search_history;
 mod session;
+mod session_state;
 mod settings;
 mod shelf;
 mod shell;
 #[cfg(windows)]
 mod shell_host;
 mod spring;
+mod start_pin;
+mod startup_wait;
 mod texts;
 #[cfg(windows)]
 mod thumb_host;
@@ -199,8 +208,8 @@ use crate::cli::{Args, BenchArg, edit_label, parse_args, text_args};
 use crate::explorer::Services;
 use crate::follow_settings::{
     follow_autostart_setting, follow_drive_removals, follow_jump_list, follow_language_setting,
-    follow_menu_learning, follow_pin_identity, follow_start_menu_setting, follow_takeover_setting,
-    follow_update_route, follow_win_e_hook, start_type_names,
+    follow_menu_learning, follow_pin_identity, follow_start_menu_setting, follow_start_pin_setting,
+    follow_takeover_setting, follow_update_route, follow_win_e_hook, start_type_names,
 };
 use crate::instance::{OpenRequest, Page, Request};
 use crate::open_request::{
@@ -263,6 +272,27 @@ pub fn run() -> std::process::ExitCode {
             }
         };
         return run_api_cli(json.trim());
+    }
+    // `arke --start-pin <path>` / `--start-unpin <path>`: one pin through Explorer, exiting
+    // with its HRESULT for scripts (`start_pin.rs`). Exactly one path argument; anything
+    // else is E_INVALIDARG, and nothing else starts.
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("--start-pin" | "--start-unpin")
+    ) {
+        let pin = args[1] == "--start-pin";
+        let code = if args.len() == 3 {
+            let path = std::env::args_os().nth(2).map(std::path::PathBuf::from);
+            match path {
+                Some(path) => start_pin::run_cli(pin, &path),
+                None => 0x8007_0057_u32.cast_signed(),
+            }
+        } else {
+            0x8007_0057_u32.cast_signed() // E_INVALIDARG
+        };
+        crate::bench_index::console::attach();
+        crate::bench_index::console::stdout(&format!("HRESULT {code:#010x}\n"));
+        std::process::exit(code);
     }
     // The platform's own one-shot helpers (on Windows a Browse button's file dialog, and whether
     // the shell reaches Arke's folder-open COM class).
@@ -403,6 +433,17 @@ fn app_main(mut args: Args) {
                 other.display()
             ),
         }
+        return;
+    }
+    // Opening a window would end the program without a word (#2352). Before this copy becomes the
+    // resident one, which others would wait for while the message is up.
+    #[cfg(windows)]
+    if platform::sys::too_old_for_windows() {
+        log::error!("this Windows is too old for Arke's windows");
+        if !args.background && !args.embedding {
+            uninstall::message_box(&rust_i18n::t!("start.too_old"), false, true);
+        }
+        crashlog::flush(Duration::from_millis(200));
         return;
     }
     // Started by Inno Setup with Windows' RedirectionGuard on (#406): start again through the
@@ -642,6 +683,7 @@ fn app_main(mut args: Args) {
             follow_jump_list(&store, cx);
             follow_menu_learning(&store, cx);
             follow_start_menu_setting(&store, &services, cx);
+            follow_start_pin_setting(&store, cx);
             follow_pin_identity(&store, &services, cx);
         }
         // Global search: index only when enabled; not during benchmarks.
@@ -670,6 +712,8 @@ fn app_main(mut args: Args) {
             });
             update_quiet::mark_resident(resident, background);
             cx.on_app_quit(|cx| {
+                // Before the update goes in, which uses up why Arke quits.
+                platform::takeover::give_back_on_quit(update_quiet::quit_reason(), cx);
                 update_quiet::on_quit(cx);
                 platform::sys::before_quit();
                 // The process ends right after: the last lines (why it quit) go in the file first.
@@ -684,6 +728,8 @@ fn app_main(mut args: Args) {
                 if let Ok(Some(file)) = pending_rx.recv_async().await {
                     cx.update(|cx| update_quiet::restore(file, cx));
                 }
+                // Hourly (`update::CHECK_EVERY_SECS` says why): nothing tells this PC that a
+                // release came out, so there is no event to wait for instead.
                 loop {
                     cx.update(update::auto_check);
                     cx.background_executor()
@@ -725,6 +771,8 @@ fn app_main(mut args: Args) {
             }
         }
         if !benchmarking {
+            // After the first window: gives caches back when the system is short of memory.
+            low_memory::watch(cx);
             prewarm_shell_host();
             // What the system drive's Recycle Bin holds, for the first delete (#379).
             platform::sys::warm_up_recycle_bin();

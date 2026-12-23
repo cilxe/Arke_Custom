@@ -604,6 +604,14 @@ impl Shell for SystemShell {
         Ok(true)
     }
 
+    /// The desktop's own app chooser (the portal's, as every program on it gets), which opens the
+    /// file with the pick; closing it opens nothing and is no error.
+    fn choose_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        arke_platform::linux::open_with_chooser::choose_app(path)?;
+        Ok(())
+    }
+
     fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {
         // A desktop entry dropped on: its app opens them.
         if program.extension().is_some_and(|e| e == "desktop") {
@@ -845,6 +853,18 @@ impl Shell for SystemShell {
     ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         Ok(arke_platform::linux::ffprobe::media_details(path))
+    }
+
+    /// The Details card on Linux: what the file system says (MIME type, permissions,
+    /// owner, group, hard links, inode) and, for media and photos, what `ffprobe` and
+    /// the photo's own header say, as the preview shows them. Read-only; the file is
+    /// opened only as far as those reads go.
+    fn file_details_list(
+        &self,
+        path: &Path,
+    ) -> Result<Option<Vec<crate::shell::DetailGroup>>, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        Ok(file_details_list(path))
     }
 
     /// In `arke-video-host`, GStreamer's player in a process of its own (`video_host.rs`), when
@@ -1175,11 +1195,176 @@ impl Shell for SystemShell {
     }
 }
 
+/// [`Shell::file_details_list`] on Linux; `None` when the file can't be stat'ed.
+fn file_details_list(path: &Path) -> Option<Vec<crate::shell::DetailGroup>> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    use arke_platform::types::{DetailEntry, DetailRow, group_details};
+
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let row = |key: &str, name: String, value: String| {
+        DetailEntry::Row(DetailRow {
+            key: key.to_owned(),
+            name,
+            value,
+        })
+    };
+    let mime = MimeDb::system().type_of(path);
+    let mut entries = vec![
+        DetailEntry::Group(t!("props.general").into_owned()),
+        row(
+            "linux.mime_type",
+            t!("props.mime_type").into_owned(),
+            mime.clone(),
+        ),
+        row(
+            "linux.permissions",
+            t!("props.permissions").into_owned(),
+            permissions_text(meta.mode()),
+        ),
+        row(
+            "linux.owner",
+            t!("props.owner").into_owned(),
+            account_text("/etc/passwd", meta.uid()),
+        ),
+        row(
+            "linux.owner_group",
+            t!("props.owner_group").into_owned(),
+            account_text("/etc/group", meta.gid()),
+        ),
+        row(
+            "linux.hard_links",
+            t!("props.hard_links").into_owned(),
+            meta.nlink().to_string(),
+        ),
+        row(
+            "linux.inode",
+            t!("props.inode").into_owned(),
+            meta.ino().to_string(),
+        ),
+    ];
+    // A video's or audio file's own details, and a photo's: one Media group, as the
+    // preview lists them (`preview.*`).
+    let mut media = Vec::new();
+    if (mime.starts_with("video/") || mime.starts_with("audio/"))
+        && let Some(details) = arke_platform::linux::ffprobe::media_details(path)
+    {
+        if let Some((width, height)) = details.resolution() {
+            media.push(row(
+                "linux.media.dimensions",
+                t!("preview.dimensions").into_owned(),
+                format!("{width} \u{d7} {height}"),
+            ));
+        }
+        if let Some(ms) = details.duration_ms {
+            media.push(row(
+                "linux.media.duration",
+                t!("preview.duration").into_owned(),
+                arke_core::media_info::format_duration(ms),
+            ));
+        }
+        if let Some(bitrate) = details.bitrate {
+            media.push(row(
+                "linux.media.bitrate",
+                t!("preview.bitrate").into_owned(),
+                arke_core::media_info::format_bitrate(bitrate),
+            ));
+        }
+        if let Some(rate) = details.frame_rate {
+            media.push(row(
+                "linux.media.frame_rate",
+                t!("preview.frame_rate").into_owned(),
+                arke_core::media_info::format_frame_rate(rate),
+            ));
+        }
+    }
+    if mime.starts_with("image/")
+        && meta.len() <= arke_core::filetype::MAX_THUMBNAIL_SOURCE
+        && let Ok(bytes) = std::fs::read(path)
+        && let Ok(photo) = arke_core::thumbs::decode_photo(&bytes, 320)
+    {
+        media.push(row(
+            "linux.media.dimensions",
+            t!("preview.dimensions").into_owned(),
+            format!("{} \u{d7} {}", photo.width, photo.height),
+        ));
+        if let Some(info) = photo.info {
+            for (key, label, value) in [
+                ("linux.photo.taken", "preview.taken", info.taken),
+                ("linux.photo.camera", "preview.camera", info.camera),
+                ("linux.photo.lens", "preview.lens", info.lens),
+                ("linux.photo.exposure", "preview.exposure", info.exposure),
+            ] {
+                if let Some(value) = value {
+                    media.push(row(key, t!(label).into_owned(), value));
+                }
+            }
+        }
+    }
+    if !media.is_empty() {
+        entries.push(DetailEntry::Group(t!("props.media").into_owned()));
+        entries.extend(media);
+    }
+    let groups = group_details(entries);
+    (!groups.is_empty()).then_some(groups)
+}
+
+/// Permissions as `rwxr-xr-x (755)`, with setuid, setgid and sticky shown as `s`/`t`
+/// (and a fourth octal digit) as `ls -l` shows them.
+fn permissions_text(mode: u32) -> String {
+    let mut text = String::with_capacity(16);
+    for (shift, special, mark) in [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
+        let bits = (mode >> shift) & 0o7;
+        text.push(if bits & 0o4 != 0 { 'r' } else { '-' });
+        text.push(if bits & 0o2 != 0 { 'w' } else { '-' });
+        text.push(match (mode & special != 0, bits & 0o1 != 0) {
+            (true, true) => mark,
+            (true, false) => mark.to_ascii_uppercase(),
+            (false, true) => 'x',
+            (false, false) => '-',
+        });
+    }
+    if mode & 0o7000 != 0 {
+        text.push_str(&format!(" ({:04o})", mode & 0o7777));
+    } else {
+        text.push_str(&format!(" ({:03o})", mode & 0o777));
+    }
+    text
+}
+
+/// The account with id `id` in an `/etc/passwd`- or `/etc/group`-shaped file, as
+/// `name (id)`; the id alone when the file has no such account (one only a directory
+/// service knows) or can't be read.
+fn account_text(file: &str, id: u32) -> String {
+    let name = std::fs::read_to_string(file).ok().and_then(|text| {
+        text.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            let _password = fields.next()?;
+            let found: u32 = fields.next()?.parse().ok()?;
+            (found == id && !name.is_empty()).then(|| name.to_owned())
+        })
+    });
+    name.map_or_else(|| id.to_string(), |name| format!("{name} ({id})"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::records_as_recent;
+    use super::{permissions_text, records_as_recent};
+
+    #[test]
+    fn permissions_read_as_ls_shows_them() {
+        assert_eq!(permissions_text(0o100755), "rwxr-xr-x (755)");
+        assert_eq!(permissions_text(0o100644), "rw-r--r-- (644)");
+        assert_eq!(permissions_text(0o104755), "rwsr-xr-x (4755)");
+        assert_eq!(permissions_text(0o101777), "rwxrwxrwt (1777)");
+        assert_eq!(permissions_text(0o100000), "--------- (000)");
+    }
 
     #[test]
     fn opened_files_but_not_launchers_folders_or_arke_s_own_go_on_the_recent_files() {
