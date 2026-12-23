@@ -49,7 +49,9 @@
 //! Both architectures are built unless `--arch` picks one: `arke-<version>.exe` (x64) and
 //! `arke-<version>-arm64.exe`, and with Inno Setup 6.7.4+ installed (or `ISCC` pointing at
 //! `ISCC.exe`) their installers `arke-<version>[-arm64]-setup.exe` (`installer/arke.iss`).
-//! `ARKE_REQUIRE_SETUP` makes a missing Inno Setup an error, as the release workflow wants. ARM64 needs the MSVC ARM64 build tools (Visual Studio component
+//! `ARKE_REQUIRE_SETUP` makes a missing Inno Setup an error, as the release workflow wants.
+//! Each Windows exe embeds the Start-pin bridge DLL of its architecture (`crates/start-pin`),
+//! built first by this command; a release build without it is an error, never a silent gap. ARM64 needs the MSVC ARM64 build tools (Visual Studio component
 //! "MSVC ARM64/ARM64EC build tools") and `rustup target add aarch64-pc-windows-msvc`.
 //!
 //! Versions: stable is the `Cargo.toml` version; RC is the version the pending changesets lead to
@@ -1324,34 +1326,88 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     let fast = args.iter().any(|a| a == "--fast");
     let profile = if fast { "release-fast" } else { "release" };
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let mut command = Command::new(&cargo);
-    command.args([
-        "build",
-        "--profile",
-        profile,
-        "-p",
-        "arke-app",
-        "--bin",
-        "arke",
-    ]);
-    // Linux plays Quick Look's videos in a program of its own, which links GStreamer and goes
-    // next to `arke` (crates/video-host).
     if linux {
-        command.args(["-p", "arke-video-host", "--bin", "arke-video-host"]);
+        let mut command = Command::new(&cargo);
+        command.args([
+            "build",
+            "--profile",
+            profile,
+            "-p",
+            "arke-app",
+            "--bin",
+            "arke",
+            // Linux plays Quick Look's videos in a program of its own, which links GStreamer
+            // and goes next to `arke` (crates/video-host).
+            "-p",
+            "arke-video-host",
+            "--bin",
+            "arke-video-host",
+        ]);
+        for arch in &arches {
+            command.args(["--target", arch.target]);
+        }
+        let status = command
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("ARKE_VERSION", &version)
+            .env("ARKE_CHANNEL", channel)
+            .env("ARKE_COMMIT", &commit)
+            .env("ARKE_RELEASES_REPO", &repo)
+            .current_dir(root())
+            .status()
+            .with_context(|| format!("running {cargo} build"))?;
+        ensure!(status.success(), "build failed");
+    } else {
+        // One architecture at a time: each exe embeds the Start-pin bridge DLL built for
+        // its own architecture (`crates/start-pin`), passed to the app's build script in
+        // `ARKE_START_PIN_DLL`. `ARKE_REQUIRE_START_PIN` makes a missing DLL a build error
+        // here, so a release can never silently ship without the feature (the release
+        // workflow needs no extra env for it).
+        for arch in &arches {
+            let status = Command::new(&cargo)
+                .args([
+                    "build",
+                    "--profile",
+                    profile,
+                    "-p",
+                    "arke-start-pin",
+                    "--target",
+                    arch.target,
+                ])
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .current_dir(root())
+                .status()
+                .with_context(|| format!("running {cargo} build (start-pin {})", arch.name))?;
+            ensure!(status.success(), "start-pin build failed ({})", arch.name);
+            let dll = target_dir
+                .join(arch.target)
+                .join(profile)
+                .join("arke_start_pin.dll");
+            ensure!(dll.is_file(), "{} was not made", dll.display());
+            let status = Command::new(&cargo)
+                .args([
+                    "build",
+                    "--profile",
+                    profile,
+                    "-p",
+                    "arke-app",
+                    "--bin",
+                    "arke",
+                    "--target",
+                    arch.target,
+                ])
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .env("ARKE_VERSION", &version)
+                .env("ARKE_CHANNEL", channel)
+                .env("ARKE_COMMIT", &commit)
+                .env("ARKE_RELEASES_REPO", &repo)
+                .env("ARKE_START_PIN_DLL", &dll)
+                .env("ARKE_REQUIRE_START_PIN", "1")
+                .current_dir(root())
+                .status()
+                .with_context(|| format!("running {cargo} build ({})", arch.name))?;
+            ensure!(status.success(), "build failed ({})", arch.name);
+        }
     }
-    for arch in &arches {
-        command.args(["--target", arch.target]);
-    }
-    let status = command
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env("ARKE_VERSION", &version)
-        .env("ARKE_CHANNEL", channel)
-        .env("ARKE_COMMIT", &commit)
-        .env("ARKE_RELEASES_REPO", &repo)
-        .current_dir(root())
-        .status()
-        .with_context(|| format!("running {cargo} build"))?;
-    ensure!(status.success(), "build failed");
     let dist = root().join(if fast { "dist-fast" } else { "dist" });
     std::fs::create_dir_all(&dist).with_context(|| format!("creating {}", dist.display()))?;
     let mut packaged = Vec::new();
