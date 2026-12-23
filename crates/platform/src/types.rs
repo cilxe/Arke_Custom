@@ -610,6 +610,16 @@ impl Seen {
             .unwrap_or_else(|later| later.duration());
         !found.is_dir && found.size == self.size && gap <= SEEN_SLACK
     }
+
+    /// Whether `found` is still the file the user saw where neither reading has a date: some
+    /// devices, servers and zip programs give none, so a size that is still the same has to do.
+    /// Never for a disk, whose files always have one ([`Seen::is`]).
+    pub const fn is_undated(&self, found: &Found) -> bool {
+        self.modified.is_none()
+            && found.modified.is_none()
+            && !found.is_dir
+            && found.size == self.size
+    }
 }
 
 /// A file operation whose name conflicts Arke has settled with the user before it runs, so the
@@ -1188,6 +1198,108 @@ pub struct FileDetails {
     pub size_on_disk: Option<u64>,
 }
 
+/// One field of a file's full details (the Properties window's Details card, as File
+/// Explorer's Properties > Details tab lists them): read-only, already formatted for display
+/// in the user's language by whoever read it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DetailRow {
+    /// The field's canonical name (`System.Title` on Windows; a stable key of Arke's own
+    /// elsewhere), which tells two fields of the same display name apart and drops repeats.
+    pub key: String,
+    /// The field's name as shown ("Title").
+    pub name: String,
+    /// Its value as shown; never empty in a group [`group_details`] made.
+    pub value: String,
+}
+
+/// A named set of [`DetailRow`]s ("File", "Media", ...), in the order they are shown. An
+/// empty `name` is the set before the first heading, shown without one.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DetailGroup {
+    /// The heading as shown; may be empty (see above).
+    pub name: String,
+    /// The fields under it, in order; never empty in a group [`group_details`] made.
+    pub rows: Vec<DetailRow>,
+}
+
+/// What a reader of full details hands [`group_details`], in order: headings and fields as
+/// the system lists them (Windows' property description list is headings among fields).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetailEntry {
+    /// A heading: the fields after it, until the next heading, are its group.
+    Group(String),
+    /// A field.
+    Row(DetailRow),
+}
+
+/// Fields the Properties window already shows on its other cards, by canonical name: the
+/// Details card leaves them out rather than saying the same thing twice.
+const DETAIL_ALREADY_SHOWN: &[&str] = &[
+    "System.ItemNameDisplay",
+    "System.ItemType",
+    "System.ItemFolderPathDisplay",
+    "System.DateCreated",
+    "System.DateModified",
+    "System.Size",
+];
+
+/// Groups and cleans full details as a reader listed them: a heading starts a group, fields
+/// before the first heading form a group without one, fields with no name or no value and
+/// groups left without fields are dropped, fields the window already shows
+/// (`DETAIL_ALREADY_SHOWN`) are dropped, and a field whose canonical name was already kept
+/// is dropped (the first one stays).
+pub fn group_details(entries: impl IntoIterator<Item = DetailEntry>) -> Vec<DetailGroup> {
+    let mut groups: Vec<DetailGroup> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for entry in entries {
+        match entry {
+            DetailEntry::Group(name) => {
+                let name = name.trim().to_owned();
+                // A heading with no name starts nothing: its fields stay with the group
+                // before it.
+                if !name.is_empty() {
+                    groups.push(DetailGroup {
+                        name,
+                        rows: Vec::new(),
+                    });
+                }
+            }
+            DetailEntry::Row(mut row) => {
+                row.key = row.key.trim().to_owned();
+                row.name = row.name.trim().to_owned();
+                row.value = row.value.trim().to_owned();
+                if row.name.is_empty() || row.value.is_empty() {
+                    continue;
+                }
+                if DETAIL_ALREADY_SHOWN.contains(&row.key.as_str()) {
+                    continue;
+                }
+                // A field with no canonical name is told apart by its display name.
+                let identity = if row.key.is_empty() {
+                    row.name.clone()
+                } else {
+                    row.key.clone()
+                };
+                if seen.contains(&identity) {
+                    continue;
+                }
+                seen.push(identity);
+                if groups.is_empty() {
+                    groups.push(DetailGroup {
+                        name: String::new(),
+                        rows: Vec::new(),
+                    });
+                }
+                if let Some(group) = groups.last_mut() {
+                    group.rows.push(row);
+                }
+            }
+        }
+    }
+    groups.retain(|group| !group.rows.is_empty());
+    groups
+}
+
 /// A drive's label, file system and allocation unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VolumeInfo {
@@ -1304,6 +1416,20 @@ pub struct LoadedModule {
     pub name: String,
     /// The company its version information names, when it has any.
     pub publisher: Option<String>,
+}
+
+/// What this process holds of the system's limited resources at one moment. A count the system
+/// doesn't give (GDI and USER objects exist on Windows only) is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceCounts {
+    /// Open handles (file descriptors on Linux).
+    pub handles: Option<u32>,
+    /// GDI objects.
+    pub gdi: Option<u32>,
+    /// USER objects (windows, menus, cursors, hooks).
+    pub user: Option<u32>,
+    /// Threads.
+    pub threads: Option<u32>,
 }
 
 /// One monitor as a problem report describes it.
@@ -1822,5 +1948,64 @@ mod tests {
             "a copy that failed after recycling still undoes to the original"
         );
         assert_eq!(Undo::with_restore(None, Vec::new()), None);
+    }
+    /// Full details are grouped by their headings, cleaned of empty fields and groups, of
+    /// the fields the Properties window already shows, and of repeats.
+    #[test]
+    fn details_are_grouped_and_cleaned() {
+        let row = |key: &str, name: &str, value: &str| {
+            DetailEntry::Row(DetailRow {
+                key: key.into(),
+                name: name.into(),
+                value: value.into(),
+            })
+        };
+        let groups = group_details([
+            // Before the first heading: a group without one.
+            row("System.Title", "Title", "Report"),
+            // Already on another card, empty, and a repeat: all dropped.
+            row("System.Size", "Size", "5 KB"),
+            row("System.Author", "Author", "  "),
+            row("System.Title", "Title again", "Other"),
+            DetailEntry::Group("Media".into()),
+            row("System.Media.Duration", "Length", "1:00"),
+            DetailEntry::Group("  ".into()),
+            // No canonical name: told apart by display name, repeats dropped.
+            row("", "Custom", "one"),
+            row("", "Custom", "two"),
+            // A group left without fields goes.
+            DetailEntry::Group("Empty".into()),
+            row("System.ItemType", "Type", "Text"),
+        ]);
+        assert_eq!(
+            groups,
+            [
+                DetailGroup {
+                    name: String::new(),
+                    rows: vec![DetailRow {
+                        key: "System.Title".into(),
+                        name: "Title".into(),
+                        value: "Report".into(),
+                    }],
+                },
+                DetailGroup {
+                    name: "Media".into(),
+                    rows: vec![
+                        DetailRow {
+                            key: "System.Media.Duration".into(),
+                            name: "Length".into(),
+                            value: "1:00".into(),
+                        },
+                        DetailRow {
+                            key: String::new(),
+                            name: "Custom".into(),
+                            value: "one".into(),
+                        },
+                    ],
+                },
+            ]
+        );
+        assert!(group_details([]).is_empty());
+        assert!(group_details([DetailEntry::Group("Only".into())]).is_empty());
     }
 }

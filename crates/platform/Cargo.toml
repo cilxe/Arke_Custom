@@ -14,6 +14,10 @@ doctest = false
 arke-core.workspace = true
 arke-lang.workspace = true
 arke-remote.workspace = true
+# The Start-pin protocol and peer checks (crates/start-pin), shared with the DLL in Explorer
+arke-start-pin.workspace = true
+# The embedded Start-pin DLL's hash, which names its folder and checks the copy on disk
+sha2.workspace = true
 flume.workspace = true
 image.workspace = true
 log.workspace = true
@@ -75,6 +79,8 @@ features = [
     # (windows/video.rs)
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    # Whether Windows has the text drawing Arke's windows need (IDWriteFactory5)
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -109,6 +115,8 @@ features = [
     "Win32_System_Ioctl",
     # Crash log: which module faulted
     "Win32_System_Diagnostics_Debug",
+    # Problem reports and the log: how many threads Arke has (a snapshot of the system's threads)
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
