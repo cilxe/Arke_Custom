@@ -64,6 +64,20 @@ pub(super) fn one_tab_per_folder(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
     )
 }
 
+/// Custom feature: opening a folder a pinned tab already shows jumps to that tab instead of
+/// opening a second one, even in the background. Off by default; independent of
+/// [`one_tab_per_folder`].
+pub(super) fn jump_to_pinned_tab(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Pin,
+        t!("settings.jump_to_pinned_tab"),
+        None,
+        switch("jump-to-pinned-tab", p.s.jump_to_pinned_tab, |st| {
+            st.jump_to_pinned_tab = !st.jump_to_pinned_tab;
+        }),
+    )
+}
+
 /// `name` for a choice that opens Home, or what opens instead while Home is off (`home`).
 fn opens_home(home: bool, name: Cow<'static, str>) -> Cow<'static, str> {
     if home {

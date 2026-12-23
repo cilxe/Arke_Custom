@@ -79,6 +79,10 @@ impl Workspace {
     /// already showing `path` comes forward instead of a second one opening. Asked for in the
     /// background (middle click), that tab stays where it is: a run of middle clicks isn't
     /// interrupted. Duplicate tab and New tab here always open one ([`Self::open_tab`]).
+    ///
+    /// With "jump to a pinned tab" on (a custom setting, off by default, independent of one
+    /// tab per folder), a pinned tab already showing `path` always comes forward instead of a
+    /// second tab opening, even when the new tab was asked for in the background.
     pub(crate) fn open_folder_tab(
         &mut self,
         path: PathBuf,
@@ -87,6 +91,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Self::jump_to_pinned_tab(cx)
+            && let Some((tab, pane)) = self.pinned_tab_showing(&path, cx)
+        {
+            self.activate_pane(tab, pane, window, cx);
+            return;
+        }
         if Self::one_tab_per_folder(cx)
             && let Some((tab, pane)) = self.tab_showing(&path, cx)
         {
@@ -211,6 +221,11 @@ impl Workspace {
             .is_some_and(|g| g.0.read(cx).settings.one_tab_per_folder)
     }
 
+    fn jump_to_pinned_tab(cx: &App) -> bool {
+        cx.try_global::<crate::settings::GlobalSettings>()
+            .is_some_and(|g| g.0.read(cx).settings.jump_to_pinned_tab)
+    }
+
     fn double_click_closes_tab(cx: &App) -> bool {
         cx.try_global::<crate::settings::GlobalSettings>()
             .is_some_and(|g| g.0.read(cx).settings.double_click_closes_tab)
@@ -257,6 +272,26 @@ impl Workspace {
                             .is_some_and(|p| crate::explorer::same_folder(p, path))
                             // A folder shortcut asked for again (#1891): the tab that went
                             // through it shows its target.
+                            || view.reached_through(path)
+                    }
+                })
+                .map(|pane| (t, pane))
+        })
+    }
+
+    /// The first pinned tab (and the side of it that keeps its folder, [`Tab::keeps`])
+    /// showing `path`, with no page over it. Virtual pages (Home, the Recycle Bin) pinned in
+    /// a tab are not matched: only folders.
+    pub(crate) fn pinned_tab_showing(&self, path: &Path, cx: &App) -> Option<(usize, usize)> {
+        self.tabs.iter().enumerate().find_map(|(t, tab)| {
+            tab.panes
+                .iter()
+                .enumerate()
+                .position(|(ix, pane)| {
+                    tab.keeps(ix) && self.page_title(pane.view.entity_id()).is_none() && {
+                        let view = pane.view.read(cx);
+                        view.display_path()
+                            .is_some_and(|p| crate::explorer::same_folder(p, path))
                             || view.reached_through(path)
                     }
                 })

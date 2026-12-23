@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use gpui::{AnyElement, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{group_with, needs};
+use super::rows::{self, group_with, needs};
 use super::{
     Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
     search, search_page, shortcuts, sorting, startup, tabs_sidebar,
@@ -905,11 +905,14 @@ pub(super) static ROWS: &[Row] = &[
         "settings.columns",
         sorting::columns,
     )
+    // The columns shown and their order, which the row's labels set too (#2229).
     .holds(Holds::Value(Value {
         differs: |s, d| {
             crate::prefs::Col::MOVABLE
                 .iter()
                 .any(|c| c.enabled_in(s) != c.enabled_in(d))
+                || crate::prefs::parse_order(&s.column_order)
+                    != crate::prefs::parse_order(&d.column_order)
         },
         copy: |to, from| {
             for col in crate::prefs::Col::MOVABLE {
@@ -918,10 +921,11 @@ pub(super) static ROWS: &[Row] = &[
                     *shown = on;
                 }
             }
+            to.column_order.clone_from(&from.column_order);
         },
         words: |s| {
             Cow::Owned(
-                crate::prefs::Col::MOVABLE
+                crate::prefs::parse_order(&s.column_order)
                     .iter()
                     .filter(|c| c.enabled_in(s))
                     .map(|c| c.label().into_owned())
@@ -1024,6 +1028,14 @@ pub(super) static ROWS: &[Row] = &[
         tabs_sidebar::one_tab_per_folder,
     )
     .holds(on_off!(one_tab_per_folder)),
+    Row::new(
+        (P::TabsWindows, G::Tabs, 25),
+        "jump-to-pinned-tab",
+        "settings.jump_to_pinned_tab",
+        tabs_sidebar::jump_to_pinned_tab,
+    )
+    .words(&["pinned", "pin"])
+    .holds(on_off!(jump_to_pinned_tab)),
     Row::new(
         (P::TabsWindows, G::Tabs, 30),
         "new-tab",
@@ -1379,6 +1391,17 @@ pub(super) static ROWS: &[Row] = &[
     .when(|_| cfg!(windows))
     .holds(on_off!(win_e_opens_arke)),
     Row::new(
+        (P::Integration, G::WindowsShell, 25),
+        "start-pin",
+        "settings.start_pin",
+        startup::start_pin,
+    )
+    .words(&["pin to start", "unpin", "start screen"])
+    .windows()
+    // Pinning to Start is Windows' own menu item; elsewhere there is nothing to show.
+    .when(|_| cfg!(windows))
+    .holds(on_off!(start_pin_enabled)),
+    Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
         startup::START_MENU_TITLE,
@@ -1595,7 +1618,9 @@ fn draw_row(
         .map(|_| reset::Mark::new(row, row.modified(p.s), p.panel, cx));
     search::keywords(row.keywords);
     reset::begin(mark.clone());
+    rows::begin_texts(row.key);
     let drawn = (row.draw)(p, cx);
+    rows::end_texts();
     reset::end();
     search::keywords(&[]);
     Some(match mark {
@@ -1774,7 +1799,8 @@ mod tests {
         );
     }
 
-    /// "Reset all" leaves what changes Windows (opening folders in Arke, Win+E, the Start menu,
+    /// "Reset all" leaves what changes Windows (opening folders in Arke, Win+E, Pin to Start,
+    /// the Start menu,
     /// starting at sign-in, running in the background); "Reset this page" on their page doesn't.
     #[test]
     fn reset_all_leaves_windows_integration() {
@@ -1782,6 +1808,7 @@ mod tests {
         let s = Settings {
             open_folders_in_arke: !defaults.open_folders_in_arke,
             win_e_opens_arke: !defaults.win_e_opens_arke,
+            start_pin_enabled: !defaults.start_pin_enabled,
             start_menu: !defaults.start_menu,
             autostart: !defaults.autostart,
             keep_running: !defaults.keep_running,
@@ -1792,7 +1819,7 @@ mod tests {
         assert_eq!(keys(changed(&s, None)), ["show-hidden"]);
         assert_eq!(
             keys(changed(&s, Some(PageId::Integration))),
-            ["takeover", "win-e", "start-menu"]
+            ["takeover", "win-e", "start-pin", "start-menu"]
         );
     }
 

@@ -1,14 +1,16 @@
 //! The rows about how Arke starts and runs: starting with Windows, the tray and staying in the
 //! background (General), where a new window opens and the single window (Tabs and windows), and
 //! opening folders in place of File Explorer, Win+E and the Start menu (Integration). A portable
-//! copy writes nothing outside its folder, so what would is dimmed there (#345).
+//! copy writes nothing outside its folder, so what would is dimmed there (#345) — except
+//! "Pin to Start", whose per-user registration is the point of the feature and which a
+//! portable copy offers like any other.
 
 use std::borrow::Cow;
 
 use gpui::{AnyElement, App, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, needs, sub_row, sub_row_with, switch};
+use super::rows::{card, choice, needs, sub_row, sub_row_with, switch, switch_usable};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
 use crate::settings::{Settings, StartLocation};
@@ -69,12 +71,10 @@ pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
         } else {
             t!("settings.keep_running_desc")
         }),
+        // The integration switches below are greyed while this is off, and keep what they were:
+        // they work again, as chosen, when it is back on (#2233).
         switch("keep-running", p.s.keep_running, |st| {
             st.keep_running = !st.keep_running;
-            // Taking over Explorer only works while Arke stays in the background.
-            if !st.keep_running {
-                st.open_folders_in_arke = false;
-            }
         }),
     )
 }
@@ -131,21 +131,34 @@ pub(super) fn single_window(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> Any
 /// Explorer (the approval to register Arke for them was declined, or the setting was on before
 /// Arke asked), a line under it says so, with "Fix" to ask again (#451, #629).
 pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
-    let on = p.s.open_folders_in_arke;
+    // Greyed with its choice kept while Arke doesn't stay in the background (#2233): it can't
+    // answer then, so nothing is registered, and the lines below have nothing to say.
+    let usable = p.s.keep_running;
+    // A portable copy never opens folders in Arke, whatever its settings file says (one copied
+    // from a copy that wasn't portable may say on): shown off, so the dimmed switch never looks
+    // on with no way to turn it off.
+    let portable = crate::paths::is_portable();
+    let active = p.s.folders_open_in_arke() && !portable;
     let row = card(
         Icon::Folder,
         t!("settings.takeover"),
-        Some(t!("settings.takeover_desc")),
-        switch("takeover", on, |st| {
-            st.open_folders_in_arke = !st.open_folders_in_arke;
-            if st.open_folders_in_arke {
-                st.keep_running = true;
-            }
+        Some(if usable {
+            t!("settings.takeover_desc")
+        } else {
+            t!("settings.needs_keep_running")
         }),
+        switch_usable(
+            "takeover",
+            p.s.open_folders_in_arke && !portable,
+            usable,
+            |st| {
+                st.open_folders_in_arke = !st.open_folders_in_arke;
+            },
+        ),
     );
     unless_portable(icon_line(
-        admin_line(row, on, cx),
-        on && p.panel.direct_launch,
+        admin_line(row, active, cx),
+        active && p.panel.direct_launch,
     ))
 }
 
@@ -197,24 +210,44 @@ fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
 
 /// Win+E too: a line of "Open folders in Arke", which it turns on.
 pub(super) fn win_e(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    // Greyed with its choice kept while Arke doesn't stay in the background (#2233).
+    let usable = p.s.keep_running;
     unless_portable(sub_row_with(
         t!("settings.win_e"),
-        Some(t!("settings.win_e_desc")),
+        Some(if usable {
+            t!("settings.win_e_desc")
+        } else {
+            t!("settings.needs_keep_running")
+        }),
         // Off while Arke doesn't open folders, whatever was chosen before: it does nothing then
         // (#34). The choice is kept for when folders open in Arke again.
-        switch(
+        switch_usable(
             "win-e",
-            p.s.win_e_opens_arke && p.s.open_folders_in_arke,
+            p.s.win_e_opens_arke && p.s.open_folders_in_arke && !crate::paths::is_portable(),
+            usable,
             |st| {
                 st.win_e_opens_arke = !(st.win_e_opens_arke && st.open_folders_in_arke);
                 // Only means something while Arke opens folders.
                 if st.win_e_opens_arke {
                     st.open_folders_in_arke = true;
-                    st.keep_running = true;
                 }
             },
         ),
     ))
+}
+
+/// "Pin to Start from the context menu": Windows' own item, run through Explorer
+/// (`start_pin.rs`). Offered in a portable copy too: the registration is per user (HKCU)
+/// and names the copy that last used the feature.
+pub(super) fn start_pin(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Pin,
+        t!("settings.start_pin"),
+        Some(t!("settings.start_pin_desc")),
+        switch("start-pin", p.s.start_pin_enabled, |st| {
+            st.start_pin_enabled = !st.start_pin_enabled;
+        }),
+    )
 }
 
 /// The Start menu shortcut; not shown for an installed copy, whose installer made one.

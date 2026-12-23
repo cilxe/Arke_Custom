@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 arke-formats.workspace = true
+# The Start-pin registration names (crates/start-pin/src/protocol.rs), shared with the DLL
+arke-start-pin.workspace = true
 log.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true
