@@ -658,6 +658,12 @@ const NOT_SURFACES: &[(&str, &str)] = &[
          it with the keyboard",
     ),
     (
+        "menu:properties/cards.rs",
+        "the field copy menu in the Properties window too: \
+         properties_window::the_details_card_lists_fields_and_copies_them answers it with \
+         the keyboard",
+    ),
+    (
         "dialog-role:properties/view.rs",
         "the Properties window, a window of its own:          properties_window::a_screen_reader_is_in_the_properties_from_the_start",
     ),

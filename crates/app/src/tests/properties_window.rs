@@ -699,6 +699,22 @@ fn the_program_can_be_changed(cx: &mut TestAppContext) {
     assert!(shell.native_properties.lock().is_empty());
 }
 
+/// Where the system has no chooser for the default app (Linux), the program is shown and there is
+/// no "Change..." to fail with an error (#2325).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn no_change_button_where_the_default_app_cannot_be_set(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .no_default_app_change
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
+    assert!(cx.debug_bounds("props-change-app").is_none());
+}
+
 /// A shortcut shows where it points.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
@@ -1071,4 +1087,153 @@ fn the_background_menu_opens_the_folders_window(cx: &mut TestAppContext) {
         shown_item(windows[0], cx),
         ("p - Properties".to_owned(), r"C:\".to_owned())
     );
+}
+
+/// Right-clicks what `selector` draws in the Properties window.
+fn right_click_drawn(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be drawn"));
+    cx.simulate_mouse_down(bounds.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(bounds.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Clicks a row of the open field menu, which is drawn in a window of its own.
+fn click_field_menu(cx: &mut VisualTestContext, selector: &'static str) {
+    let popups = cx.update(|_, cx| crate::popup::open_popups(cx));
+    assert_eq!(popups.len(), 1, "the field menu is open");
+    let mut menu = VisualTestContext::from_window(popups[0].into(), &cx.cx);
+    let bounds = menu
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be drawn in the menu"));
+    menu.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn wait_details(cx: &mut VisualTestContext) {
+    // Tall enough that the card under the grid is drawn, not below the fold.
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(1400.)));
+    wait_screen(cx, "the Details card", |cx| {
+        cx.debug_bounds("props-detail-0").is_some()
+    });
+}
+
+/// One file: the Details card under the grid lists its full details grouped, and a
+/// field's right-click menu copies its value, its name, or both; the arrows and Enter
+/// work in it, and Esc closes only the menu.
+#[gpui::test]
+fn the_details_card_lists_fields_and_copies_them(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 5000)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+    ready(cx, &view);
+    wait_details(cx);
+    assert_eq!(info(cx, "Title").as_deref(), Some("Quarterly report"));
+    assert_eq!(info(cx, "Author").as_deref(), Some("Ada"));
+
+    right_click_drawn(cx, "props-detail-0");
+    click_field_menu(cx, "props-copy-value");
+    wait_shell_in(cx, "the copy", || shell.clipboard_text.lock().is_some());
+    assert_eq!(
+        shell.clipboard_text.lock().as_deref(),
+        Some("Quarterly report")
+    );
+
+    right_click_drawn(cx, "props-detail-1");
+    click_field_menu(cx, "props-copy-both");
+    wait_shell_in(cx, "the copy", || {
+        shell.clipboard_text.lock().as_deref() == Some("Author: Ada")
+    });
+
+    // A field of another card copies the same way, from the keyboard.
+    right_click_drawn(cx, "props-size");
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    wait_shell_in(cx, "the copy", || {
+        shell.clipboard_text.lock().as_deref() == Some("Size")
+    });
+
+    // Esc closes the menu, not the window; a second Esc closes the window.
+    right_click_drawn(cx, "props-size");
+    assert_eq!(
+        cx.update(|_, cx| crate::popup::open_popups(cx)).len(),
+        1,
+        "the menu is open"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| crate::popup::open_popups(cx)).is_empty(),
+        "the menu is closed"
+    );
+    assert!(!cx.windows().is_empty(), "the window stays");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty(), "the window is gone");
+}
+
+/// A file with no details gets the card's empty state; several items and a folder get
+/// no Details card at all.
+#[gpui::test]
+fn no_details_is_an_empty_card_and_several_items_have_none(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        "/p",
+        vec![file("nodetails.txt", 10), file("a.txt", 10), dir("sub")],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/nodetails.txt", false)]);
+    ready(cx, &view);
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(1400.)));
+    wait_screen(cx, "the empty Details card", |cx| {
+        cx.debug_bounds("props-details-none").is_some()
+    });
+    assert!(
+        texts(cx).iter().any(|t| t == "No details"),
+        "{:?}",
+        texts(cx)
+    );
+
+    for targets in [
+        vec![("/p/a.txt", false), ("/p/nodetails.txt", false)],
+        vec![("/p/sub", true)],
+    ] {
+        let (view, cx) = props(cx, &fs, &shell, &targets);
+        ready(cx, &view);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("props-detail-0").is_none(), "{targets:?}");
+        assert!(
+            cx.debug_bounds("props-details-none").is_none(),
+            "{targets:?}"
+        );
+        assert!(
+            cx.debug_bounds("props-details-loading").is_none(),
+            "{targets:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+/// Right-clicking the Location row opens its copy menu and goes nowhere; its value is
+/// the whole path it shows.
+#[gpui::test]
+fn right_clicking_the_location_copies_it_without_going_there(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 5000)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+    ready(cx, &view);
+    wait_details(cx);
+    right_click_drawn(cx, "props-location");
+    click_field_menu(cx, "props-copy-value");
+    wait_shell_in(cx, "the copy", || shell.clipboard_text.lock().is_some());
+    assert_eq!(shell.clipboard_text.lock().as_deref(), Some("/p"));
+    assert_eq!(cx.windows().len(), 1, "nowhere was opened");
+    assert!(shell.opened.lock().is_empty(), "nothing was opened");
 }

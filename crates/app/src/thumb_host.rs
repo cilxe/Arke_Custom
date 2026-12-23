@@ -1,6 +1,7 @@
 //! Video thumbnails and audio files' cover art come from Windows (`IShellItemImageFactory`, the
 //! thumbnails File Explorer shows) and are asked for in a separate process, `arke.exe
-//! --thumb-host`, as are their details (frame size, length, bitrate) from the property system.
+//! --thumb-host`, as are their details (frame size, length, bitrate) and a file's full
+//! details (Properties > Details) from the property system.
 //!
 //! Video decoders and media parsers crash and hang on damaged or unusual files, whoever made
 //! them, so they stay out of Arke's process twice over: Windows already runs thumbnail providers
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use arke_core::media_info::MediaDetails;
 use arke_core::thumbs::Thumbnail;
+use arke_platform::types::DetailGroup;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +63,8 @@ enum Kind {
     Pdf,
     /// A video's or audio file's details, from the property system; no picture.
     Details,
+    /// A file's full details (Properties > Details), from the property system; no picture.
+    FullDetails,
     /// What Windows' thumbnail cache holds of an online-only cloud file, running no thumbnail
     /// provider, so it isn't downloaded for it (#1317).
     Cached,
@@ -85,6 +89,9 @@ struct Reply {
     /// What a [`Kind::Details`] request asked for (`None`: nothing known).
     #[serde(default)]
     details: Option<MediaDetails>,
+    /// What a [`Kind::FullDetails`] request asked for (`None`: nothing known).
+    #[serde(default)]
+    groups: Option<Vec<DetailGroup>>,
     /// Why there is no picture, in the words of the system's error, for the log.
     #[serde(default)]
     why: Option<String>,
@@ -129,8 +136,13 @@ pub(crate) fn run() {
     let mut out = std::io::stdout().lock();
     while let Ok(request) = rx.recv_timeout(IDLE) {
         let mut pending = false;
+        let mut groups = None;
         let (picture, details, why) = match request.kind {
             Kind::Details => (None, details_of(&request.path), None),
+            Kind::FullDetails => {
+                groups = full_details_of(&request.path);
+                (None, None, None)
+            }
             kind @ (Kind::Cached | Kind::Cloud) => {
                 let cached_only = matches!(kind, Kind::Cached);
                 let made = make_cloud(&request.path, request.max_side, cached_only);
@@ -156,6 +168,7 @@ pub(crate) fn run() {
             id: request.id,
             picture,
             details,
+            groups,
             why,
             pending,
             pdf_missing,
@@ -181,7 +194,9 @@ fn make(kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
                 }
                 _ => format!("the PDF renderer failed: {e}"),
             }),
-        Kind::Details | Kind::Cached | Kind::Cloud => Err("not a picture request".to_owned()),
+        Kind::Details | Kind::FullDetails | Kind::Cached | Kind::Cloud => {
+            Err("not a picture request".to_owned())
+        }
     }
 }
 
@@ -227,6 +242,43 @@ fn details_of(path: &Path) -> Option<MediaDetails> {
     }
     (!name.starts_with("none"))
         .then(|| MediaDetails::from_raw(1920, 1080, 600_000_000, 5_000_000, 29_970))
+}
+
+#[cfg(not(test))]
+fn full_details_of(path: &Path) -> Option<Vec<DetailGroup>> {
+    crate::platform::sys::read_full_details(path)
+}
+
+/// In tests: `none*` and `nodetails*` have no full details, `hang*` never answers,
+/// anything else has a group of two fields.
+#[cfg(test)]
+fn full_details_of(path: &Path) -> Option<Vec<DetailGroup>> {
+    use arke_platform::types::DetailRow;
+    let name = path
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    if name.starts_with("hang") {
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+    (!name.starts_with("none") && !name.starts_with("nodetails")).then(|| {
+        vec![DetailGroup {
+            name: "Document".into(),
+            rows: vec![
+                DetailRow {
+                    key: "System.Title".into(),
+                    name: "Title".into(),
+                    value: "Quarterly report".into(),
+                },
+                DetailRow {
+                    key: "System.Author".into(),
+                    name: "Author".into(),
+                    value: "Ada".into(),
+                },
+            ],
+        }]
+    })
 }
 
 /// In tests the host is the test binary itself, and file names choose what happens: `hang*` never
@@ -290,6 +342,10 @@ static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 /// The host for online-only cloud files, running only while such files are on screen: a sync
 /// client that takes its time (no connection) never holds up the videos on the disk.
 static CLOUD_STATE: OnceLock<Mutex<State>> = OnceLock::new();
+/// The host for a file's full details (Properties > Details): a property handler that
+/// takes its time over one file never holds up thumbnails or media details, and one stuck
+/// on it is ended without costing them their host.
+static DETAILS_STATE: OnceLock<Mutex<State>> = OnceLock::new();
 /// The PDF hosts, one per PDF loader thread so PDFs render two at a time as they did in-process;
 /// separate from the video host, so a slow video never holds up PDFs and a stuck PDF never holds
 /// up videos.
@@ -373,6 +429,19 @@ pub(crate) fn media_details(path: &Path) -> Result<Option<MediaDetails>, HostErr
     Ok(reply.and_then(|r| r.details))
 }
 
+/// A file's full details (Properties > Details) from the property system, read in a host
+/// of their own: a handler that hangs or crashes on the file costs only that file.
+/// `Ok(None)` when nothing is known.
+pub(crate) fn full_details(path: &Path) -> Result<Option<Vec<DetailGroup>>, HostError> {
+    let reply = exchange(
+        &mut DETAILS_STATE.get_or_init(Mutex::default).lock(),
+        Kind::FullDetails,
+        path,
+        0,
+    )?;
+    Ok(reply.and_then(|r| r.groups))
+}
+
 /// The picture the host made for one request.
 fn ask(
     state: &mut State,
@@ -389,11 +458,32 @@ fn ask(
     let picture = reply
         .and_then(|reply| reply.picture)
         .and_then(|hex| picture_of(&hex));
-    if picture.is_none() {
+    let case = gave_up_note(kind, path, None).0;
+    if picture.is_some() {
+        MADE_PICTURES.first(&case);
+    } else {
         note_gave_up(kind, path, why.as_deref());
+        // A type that gave pictures earlier in this run and now gives none: the host or the
+        // component it loaded may have stopped working (an extension updated under it), which
+        // only a new host cures. Said once per type, so the next report can tell it from a file
+        // that simply has no picture.
+        if MADE_PICTURES.has(&case) && NO_LONGER_MADE.first(&case) {
+            log::info!(
+                "thumbnail: {case} made pictures earlier in this run but none for {} now; \
+                 the thumbnail host may need restarting (gave up: {})",
+                path.display(),
+                why.as_deref()
+                    .unwrap_or("it gave no answer (stalled or crashed)")
+            );
+        }
     }
     Ok(picture)
 }
+
+/// Cases ([`gave_up_note`]) that made a picture in this run.
+static MADE_PICTURES: arke_core::once::Seen = arke_core::once::Seen::new();
+/// Cases that made pictures and then none, already logged in this run.
+static NO_LONGER_MADE: arke_core::once::Seen = arke_core::once::Seen::new();
 
 /// Whether Windows is known to have no PDF component in this run: it is asked for no more PDFs.
 static PDF_MISSING: AtomicBool = AtomicBool::new(false);
@@ -424,7 +514,9 @@ fn gave_up_note(kind: Kind, path: &Path, why: Option<&str>) -> (String, String) 
         .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
     let source = match kind {
         Kind::Pdf => "the PDF renderer",
-        Kind::Video | Kind::Details | Kind::Cached | Kind::Cloud => "Windows' thumbnail providers",
+        Kind::Video | Kind::Details | Kind::FullDetails | Kind::Cached | Kind::Cloud => {
+            "Windows' thumbnail providers"
+        }
     };
     let why = why.unwrap_or("it gave no answer (stalled or crashed)");
     (
@@ -721,6 +813,26 @@ pub(crate) mod tests {
         assert!(clip("none.mp3").unwrap().is_none());
         assert!(clip("hang.mkv").unwrap().is_none());
         assert!(clip("holiday.mkv").unwrap().is_some(), "a new host answers");
+    }
+
+    /// Full details come from a host of their own; a file with none is `Ok(None)`, and
+    /// one the handler hangs on is given up after the timeout without costing thumbnails
+    /// their host.
+    #[test]
+    fn full_details_come_from_their_own_host() {
+        let _serial = SERIAL.lock();
+        let file = |name: &str| full_details(&PathBuf::from(format!(r"C:\docs\{name}")));
+        let groups = file("report.docx").unwrap().expect("full details");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].rows[0].value, "Quarterly report");
+        assert!(file("none.docx").unwrap().is_none());
+        assert!(file("nodetails.docx").unwrap().is_none());
+        assert!(file("hang.docx").unwrap().is_none());
+        assert!(file("notes.txt").unwrap().is_some(), "a new host answers");
+        assert!(
+            ask_for("trip.mp4").unwrap().is_some(),
+            "thumbnails still work"
+        );
     }
 
     /// A file the decoder crashes on: tried once more in a new host, then it has none; other files

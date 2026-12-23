@@ -5,7 +5,8 @@
 //! 1. Quit the resident process (it holds the log and index files open).
 //! 2. Remove the search service, if installed (administrator approval, `--indexd uninstall`).
 //! 3. Hand folders back to File Explorer (`platform/windows/folder_handler.rs`); a kept settings
-//!    file gets "Open folders in Arke" turned off.
+//!    file gets "Open folders in Arke" turned off. The "Pin to Start" registration naming
+//!    this exe is undone too, with its extracted DLLs (`start_pin.rs`).
 //! 4. Delete the Start menu and "Start with Windows" shortcuts.
 //! 5. Delete saved SFTP/WebDAV passwords (Credential Manager, `Arke:<host>`).
 //! 6. Clear the taskbar jump list.
@@ -101,6 +102,8 @@ pub(crate) struct Machine {
 pub(crate) struct Ours {
     /// The folder handler (folder verbs or Win+E).
     pub(crate) folder_handler: bool,
+    /// The "Pin to Start" registration names this exe.
+    pub(crate) start_pin: bool,
     /// The Start menu shortcut, or there is none.
     pub(crate) start_menu: bool,
     /// The "Start with Windows" shortcut, or there is none.
@@ -117,7 +120,7 @@ impl Machine {
                 .filter(|p| p.is_absolute())
         };
         let sandbox = std::env::var_os(SANDBOX_ENV).is_some();
-        let exe = std::env::current_exe().ok()?;
+        let exe = crate::paths::own_exe().ok()?;
         let appdata = env("APPDATA");
         // A shortcut that is missing or starts this exe is this copy's to remove.
         let ours = |link: PathBuf| {
@@ -135,6 +138,7 @@ impl Machine {
             others: other_copies(&exe),
             ours: Ours {
                 folder_handler: crate::platform::windows::folder_handler::handled_by_this_exe(),
+                start_pin: crate::start_pin::registered_to_this_exe(),
                 start_menu: start_menu_ours,
                 startup: startup_ours,
             },
@@ -262,6 +266,8 @@ pub(crate) enum Step {
     RestoreFolderHandler {
         settings: Option<PathBuf>,
     },
+    /// Undo the "Pin to Start" registration and delete its extracted DLLs.
+    RemoveStartPin,
     DeleteShortcut(Shortcut, PathBuf),
     ForgetPasswords,
     ClearJumpList,
@@ -298,6 +304,9 @@ pub(crate) fn plan(m: &Machine, keep_settings: bool) -> Vec<Step> {
             .filter(|_| keep_settings)
             .map(|a| arke(a).join("settings.json")),
     });
+    if m.ours.start_pin {
+        steps.push(Step::RemoveStartPin);
+    }
     if let Some(appdata) = &m.appdata {
         // The installer's own Start menu shortcut goes with its uninstaller.
         if !m.setup {
@@ -345,6 +354,9 @@ fn plan_with_other_copy(m: &Machine, other: &Path) -> Vec<Step> {
                 .as_ref()
                 .map(|a| a.join("Arke").join("settings.json")),
         });
+    }
+    if m.ours.start_pin {
+        steps.push(Step::RemoveStartPin);
     }
     if let Some(appdata) = &m.appdata {
         // Every copy uses the same shortcut names: only the ones that start this exe go.
@@ -517,6 +529,7 @@ pub(crate) fn label(step: &Step) -> String {
         Step::QuitArke => t!("uninstall.step_quit"),
         Step::RemoveService => t!("uninstall.step_service"),
         Step::RestoreFolderHandler { .. } => t!("uninstall.step_takeover"),
+        Step::RemoveStartPin => t!("uninstall.step_start_pin"),
         Step::DeleteShortcut(Shortcut::StartMenu, _) => t!("uninstall.step_start_menu"),
         Step::DeleteShortcut(Shortcut::Startup, _) => t!("uninstall.step_startup"),
         Step::ForgetPasswords => t!("uninstall.step_passwords"),
@@ -594,6 +607,10 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
             }
             Outcome::Done(None)
         }
+        Step::RemoveStartPin => match crate::start_pin::remove() {
+            Ok(()) => Outcome::Done(None),
+            Err(err) => Outcome::Failed(err.to_string()),
+        },
         Step::DeleteShortcut(_, path) => {
             if !path.exists() {
                 return Outcome::Skipped(t!("uninstall.none").into_owned());
@@ -688,7 +705,7 @@ fn wait_for_exit(pid: u32) {
 }
 
 /// A message box from this windowless process. Returns whether the user chose Yes (or OK).
-fn message_box(text: &str, ask: bool, warning: bool) -> bool {
+pub(crate) fn message_box(text: &str, ask: bool, warning: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         IDOK, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
         MB_YESNO, MessageBoxW,
@@ -783,7 +800,7 @@ pub(crate) fn start_from_app(keep_settings: bool) -> std::io::Result<()> {
     if cfg!(test) {
         return Err(std::io::Error::other("tests never remove Arke"));
     }
-    let exe = std::env::current_exe()?;
+    let exe = crate::paths::own_exe()?;
     if crate::update::installed_by_setup()
         && let Some(dir) = exe.parent()
     {
@@ -831,6 +848,7 @@ mod tests {
             others: Vec::new(),
             ours: Ours {
                 folder_handler: true,
+                start_pin: true,
                 start_menu: true,
                 startup: true,
             },
@@ -865,6 +883,7 @@ mod tests {
                 Step::QuitArke,
                 Step::RemoveService,
                 Step::RestoreFolderHandler { settings: None },
+                Step::RemoveStartPin,
                 Step::DeleteShortcut(
                     Shortcut::StartMenu,
                     PathBuf::from(
@@ -907,6 +926,7 @@ mod tests {
                             r"C:\Users\me\AppData\Roaming\Arke\settings.json"
                         )),
                     },
+                    Step::RemoveStartPin,
                     Step::DeleteShortcut(
                         Shortcut::StartMenu,
                         PathBuf::from(
@@ -927,6 +947,7 @@ mod tests {
         // installed copy leaves its files to the installer.
         m.ours = Ours {
             folder_handler: false,
+            start_pin: false,
             start_menu: false,
             startup: false,
         };

@@ -200,6 +200,7 @@ const WINDOWS_ONLY: &[&str] = &[
     "settings.fast_copy",
     "settings.fast_recycle",
     "settings.win_e",
+    "settings.start_pin",
 ];
 
 /// Every row the pages had before they were rearranged is found by its name, on the page it
@@ -271,6 +272,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             &[
                 "settings.tabs",
                 "settings.one_tab_per_folder",
+                "settings.jump_to_pinned_tab",
                 "settings.new_tab",
                 "settings.last_tab",
                 "settings.start",
@@ -318,6 +320,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             &[
                 "settings.takeover",
                 "settings.win_e",
+                "settings.start_pin",
                 START_MENU,
                 "settings.external_preview",
                 "settings.external_copy",
