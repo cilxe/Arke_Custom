@@ -685,15 +685,17 @@ impl Drop for Apartment {
 }
 
 /// Explorer's shell dispatch, reached through the desktop window: the one caller whose
-/// `ShellExecute` loads the bridge DLL into explorer.exe.
+/// `ShellExecute` loads the bridge DLL into explorer.exe. The stage names the step
+/// (`DISPATCH1`..=`DISPATCH8`, in the order below) so a failure screenshot says which
+/// link broke, not just that the chain did.
 fn explorer_dispatch() -> Result<IShellDispatch2, Failure> {
-    let failed = |what: &str, err: windows::core::Error| {
-        Failure::at_hresult("DISPATCH", format!("{what}: {err}"), err.code().0)
+    let failed = |stage: &'static str, what: &str, err: windows::core::Error| {
+        Failure::at_hresult(stage, format!("{what}: {err}"), err.code().0)
     };
     // SAFETY: plain COM call on this apartment thread.
     let windows: IShellWindows =
         unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }
-            .map_err(|e| failed("asking for the shell windows", e))?;
+            .map_err(|e| failed("DISPATCH1", "asking for the shell windows", e))?;
     let empty = VARIANT::default();
     let mut hwnd = 0i32;
     // SAFETY: the variants are empty (the desktop), hwnd is a valid out pointer.
@@ -706,26 +708,68 @@ fn explorer_dispatch() -> Result<IShellDispatch2, Failure> {
             SWFO_NEEDDISPATCH,
         )
     }
-    .map_err(|e| failed("finding the desktop window", e))?;
-    let provider: IServiceProvider = desktop
+    .map_err(|e| failed("DISPATCH2", "finding the desktop window", e))?;
+    match dispatch_from(desktop) {
+        Ok(dispatch) => Ok(dispatch),
+        Err(first) => {
+            // The desktop's view is not always the one that answers (its background
+            // object refused an interface on a real PC while Explorer folder windows
+            // were open): any Explorer window's dispatch is the same caller, so try
+            // each before giving up. The desktop's failure is the one reported.
+            log::warn!("start-pin: the desktop dispatch failed ({first}); trying shell windows");
+            // SAFETY: plain COM call on this apartment thread.
+            if let Ok(count) = unsafe { windows.Count() } {
+                for index in 0..count {
+                    let at = i4_variant(index);
+                    // SAFETY: plain COM call; the variant is a window index.
+                    let Ok(window) = (unsafe { windows.Item(&at) }) else {
+                        continue;
+                    };
+                    if let Ok(dispatch) = dispatch_from(window) {
+                        return Ok(dispatch);
+                    }
+                }
+            }
+            Err(first)
+        }
+    }
+}
+
+/// Steps 3..=8 of [`explorer_dispatch`], from one shell window's dispatch object to
+/// Explorer's `IShellDispatch2`.
+fn dispatch_from(window: IDispatch) -> Result<IShellDispatch2, Failure> {
+    let failed = |stage: &'static str, what: &str, err: windows::core::Error| {
+        Failure::at_hresult(stage, format!("{what}: {err}"), err.code().0)
+    };
+    let provider: IServiceProvider = window
         .cast()
-        .map_err(|e| failed("the desktop's service provider", e))?;
+        .map_err(|e| failed("DISPATCH3", "the window's service provider", e))?;
     let service = SID_STopLevelBrowser;
     // SAFETY: plain COM call; the service id is the top-level browser's.
     let browser: IShellBrowser = unsafe { provider.QueryService(&raw const service) }
-        .map_err(|e| failed("the desktop browser", e))?;
+        .map_err(|e| failed("DISPATCH4", "the window's browser", e))?;
     // SAFETY: plain COM call on the browser.
-    let view =
-        unsafe { browser.QueryActiveShellView() }.map_err(|e| failed("the desktop view", e))?;
+    let view = unsafe { browser.QueryActiveShellView() }
+        .map_err(|e| failed("DISPATCH5", "the view", e))?;
+    // The background object is asked for as IDispatch and only then cast: asking
+    // GetItemObject for IShellFolderViewDual directly is refused with E_NOINTERFACE
+    // (the view hands out its automation object as IDispatch; the dual interface is
+    // on that object, not on the view's answer). This was the real-PC failure
+    // REG-DISPATCH-0x80004002 — before the verb was ever triggered, so the
+    // registration was never reached. Pulse's client and this crate's own
+    // redirection guard both take the IDispatch first.
     // SAFETY: plain COM call; the background object is the folder view's automation object.
-    let dual: IShellFolderViewDual = unsafe { view.GetItemObject(SVGIO_BACKGROUND) }
-        .map_err(|e| failed("the desktop automation object", e))?;
+    let item: IDispatch = unsafe { view.GetItemObject(SVGIO_BACKGROUND) }
+        .map_err(|e| failed("DISPATCH6", "the automation object", e))?;
+    let dual: IShellFolderViewDual = item
+        .cast()
+        .map_err(|e| failed("DISPATCH7", "the folder view dual", e))?;
     // SAFETY: plain COM call; Application is Explorer's shell dispatch.
-    let application =
-        unsafe { dual.Application() }.map_err(|e| failed("Explorer's shell dispatch", e))?;
+    let application = unsafe { dual.Application() }
+        .map_err(|e| failed("DISPATCH8", "Explorer's shell dispatch", e))?;
     application
         .cast()
-        .map_err(|e| failed("Explorer's shell dispatch", e))
+        .map_err(|e| failed("DISPATCH8", "Explorer's shell dispatch", e))
 }
 
 /// A `VT_BSTR` VARIANT holding a copy of `text`; freed with `VariantClear`.
