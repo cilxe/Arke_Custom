@@ -2413,6 +2413,9 @@ impl Shell for RemoteShell {
         }
         self.inner.shortcut_arguments(path)
     }
+    fn edits_shortcut_target(&self) -> bool {
+        self.inner.edits_shortcut_target()
+    }
     fn update_shortcut_target(
         &self,
         path: &Path,
