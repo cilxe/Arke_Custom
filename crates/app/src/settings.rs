@@ -1168,7 +1168,7 @@ pub(crate) struct Settings {
     pub(crate) win_e_opens_arke: bool,
     /// Offer Windows' "Pin to Start" / "Unpin from Start" in the context menu, run through
     /// Explorer (`start_pin.rs`). On by default; turning it off hides the item and undoes the
-    /// per-user registration the first click made.
+    /// per-user registration made for it.
     pub(crate) start_pin_enabled: bool,
     /// One window: folders from other programs (#11), Win+E and Arke started again open as a tab
     /// in the window used last instead of a window of their own. "Open in new window" still opens

@@ -2413,6 +2413,16 @@ impl Shell for RemoteShell {
         }
         self.inner.shortcut_arguments(path)
     }
+    fn update_shortcut_target(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Result<(PathBuf, String), ShellError> {
+        if off_disk(path) {
+            return Err(ShellError::Unsupported);
+        }
+        self.inner.update_shortcut_target(path, text)
+    }
     fn set_cloud_pin(&self, paths: &[PathBuf], pin: CloudPin) -> Result<(), ShellError> {
         all_on_disk(paths)?;
         self.inner.set_cloud_pin(paths, pin)

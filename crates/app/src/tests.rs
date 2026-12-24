@@ -498,6 +498,10 @@ struct FakeShell {
     shortcuts: Mutex<Vec<(PathBuf, PathBuf, bool)>>,
     /// The arguments each shortcut starts its target with, where it has any.
     shortcut_arguments: Mutex<Vec<(PathBuf, String)>>,
+    /// Target writes from Properties (shortcut, typed text).
+    shortcut_target_writes: Mutex<Vec<(PathBuf, String)>>,
+    /// While set, a target write fails with this.
+    shortcut_target_error: Mutex<Option<String>>,
     /// While set, reading a shortcut waits for a message on it, or for its sender to go.
     shortcut_gate: Mutex<Option<flume::Receiver<()>>>,
     /// The shortcuts read so far, each as its read started.
@@ -1817,6 +1821,51 @@ impl Shell for FakeShell {
             .iter()
             .find(|(link, _)| link == path)
             .map(|(_, arguments)| arguments.clone())
+    }
+
+    fn edits_shortcut_target(&self) -> bool {
+        true
+    }
+
+    fn update_shortcut_target(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Result<(PathBuf, String), ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "shortcut target written on the UI thread"
+        );
+        self.shortcut_target_writes
+            .lock()
+            .push((path.to_path_buf(), text.to_owned()));
+        if let Some(error) = self.shortcut_target_error.lock().clone() {
+            return Err(ShellError::Io(std::io::Error::other(error)));
+        }
+        // No file system to ask: a leading part ending in a program extension is the
+        // target, as the longest existing one would be.
+        let parsed = crate::shell::parse_shortcut_target_text(text, |candidate| {
+            candidate.extension().is_some_and(|ext| {
+                ["exe", "bat", "cmd", "lnk", "com", "msi"]
+                    .iter()
+                    .any(|known| ext.eq_ignore_ascii_case(known))
+            })
+        })
+        .ok_or(ShellError::Unsupported)?;
+        for (link, target, _) in self.shortcuts.lock().iter_mut() {
+            if link == path {
+                target.clone_from(&parsed.0);
+            }
+        }
+        self.shortcut_arguments
+            .lock()
+            .retain(|(link, _)| link != path);
+        if !parsed.1.is_empty() {
+            self.shortcut_arguments
+                .lock()
+                .push((path.to_path_buf(), parsed.1.clone()));
+        }
+        Ok(parsed)
     }
 
     fn shell_drop_handlers(

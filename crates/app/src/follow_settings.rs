@@ -362,15 +362,15 @@ pub(crate) fn follow_win_e_hook(
     .detach();
 }
 
-/// "Pin to Start from the context menu": the registration follows the setting, but only as
-/// far as it already goes. On at startup repairs an existing registration (a moved or
-/// updated exe); it never registers for the first time — that waits for the first click.
-/// Off, at startup or when turned off, unregisters and deletes the extracted DLLs. Turning
-/// it back on registers nothing until the next click. A portable copy offers the item and
-/// registers on click like any other, but at startup it neither repairs nor unregisters:
-/// the one per-user registration names the copy that last used the feature, and merely
-/// starting a portable copy must not disturb another copy's. Turning the setting off in a
-/// portable copy still unregisters and cleans up, as asked.
+/// "Pin to Start from the context menu": the registration follows the setting. On at
+/// startup registers ahead of need (a first registration, or repairing a moved or updated
+/// exe), in the background, so the first click only triggers; turning it back on registers
+/// at once. Off, at startup or when turned off, unregisters and deletes the extracted
+/// DLLs. A portable copy offers the item and registers on click like any other, but at
+/// startup it neither registers nor unregisters: the one per-user registration names the
+/// copy that last used the feature, and merely starting a portable copy must not disturb
+/// another copy's (or write into the profile at all). Changing the setting in a portable
+/// copy still acts, as asked.
 pub(crate) fn follow_start_pin_setting(
     store: &gpui::Entity<settings::SettingsStore>,
     cx: &mut App,
@@ -388,13 +388,10 @@ pub(crate) fn follow_start_pin_setting(
         }
         let first = applied.is_none();
         applied = Some(wanted);
-        // First sight of "on" repairs; "on" after "off" waits for the first click. "Off"
-        // always makes sure the registration is gone. A portable copy's first sight does
-        // neither (see above): only a change made in it acts.
+        // "On" registers (first sight and off-to-on alike); "off" always makes sure the
+        // registration is gone. A portable copy's first sight does neither (see above):
+        // only a change made in it acts.
         if first && portable {
-            return;
-        }
-        if wanted && !first {
             return;
         }
         crate::start_pin::follow(wanted);

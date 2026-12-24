@@ -76,7 +76,7 @@ pub(crate) fn invoke(_path: &Path, _pin: bool, _dll: &[u8]) -> Result<(), Failur
     })
 }
 
-/// Keeps the registration in step with the setting (repair on, unregister off).
+/// Keeps the registration in step with the setting (register on, unregister off).
 #[cfg(windows)]
 pub(crate) fn follow(enabled: bool, dll: &[u8]) -> Result<(), Failure> {
     arke_platform::windows::start_pin::follow(enabled, dll)

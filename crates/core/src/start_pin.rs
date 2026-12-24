@@ -382,23 +382,24 @@ pub fn registered_exe(reg: &dyn Registry) -> Option<PathBuf> {
     is_our_exe(&text).then(|| PathBuf::from(text))
 }
 
-/// Whether a starting copy may repair the registration to name itself. Only when it already
-/// names this exe (an update in place, a newer DLL) or an exe that is gone (a moved copy):
-/// a registration naming another copy that is still there is that copy's — it was the last
-/// to use the feature — and is left for its owner's next click to repoint, so merely
-/// starting this copy (portable ones included) never steals it. `registered_exists` is
-/// whether the exe the registration names is still on disk.
+/// Whether a starting copy may write the registration to name itself: a first registration
+/// (nothing of Arke's there yet, so the first Pin click doesn't pay for registering), one
+/// already naming this exe (an update in place, a newer DLL), or one naming an exe that is
+/// gone (a moved copy). A registration naming another copy that is still there is that
+/// copy's — it was the last to use the feature — and is left for a click to repoint, so
+/// merely starting this copy never steals it. `registered_exists` is whether the exe the
+/// registration names is still on disk.
 #[must_use]
-pub fn repair_on_startup(
+pub fn register_on_startup(
     state: &State,
     registered: Option<&Path>,
     exe: &Path,
     registered_exists: bool,
 ) -> bool {
     match state {
-        State::Current => true,
+        State::Current | State::Absent => true,
         State::Stale => registered.is_none_or(|named| named == exe || !registered_exists),
-        State::Absent | State::Occupied(_) => false,
+        State::Occupied(_) => false,
     }
 }
 
@@ -651,26 +652,42 @@ mod tests {
     }
 
     #[test]
-    fn startup_repair_never_steals_another_copys_registration() {
+    fn startup_registration_never_steals_another_copys_registration() {
         let other = Path::new(r"E:\Portable\arke-0.14.2.exe");
-        // Already this copy's, or nobody's to repair.
-        assert!(repair_on_startup(&State::Current, Some(exe()), exe(), true));
-        assert!(!repair_on_startup(&State::Absent, None, exe(), false));
-        assert!(!repair_on_startup(
+        // Already this copy's, or nobody's yet: a first registration happens at startup,
+        // so the first Pin click doesn't have to register and trigger in one go.
+        assert!(register_on_startup(
+            &State::Current,
+            Some(exe()),
+            exe(),
+            true
+        ));
+        assert!(register_on_startup(&State::Absent, None, exe(), false));
+        assert!(!register_on_startup(
             &State::Occupied("x".into()),
             None,
             exe(),
             false
         ));
         // Stale but naming this exe (updated in place): repair.
-        assert!(repair_on_startup(&State::Stale, Some(exe()), exe(), true));
+        assert!(register_on_startup(&State::Stale, Some(exe()), exe(), true));
         // Stale and naming another copy that is still there (the last to pin, portable or
         // not): leave it; that copy's next click, or this one's, repoints it.
-        assert!(!repair_on_startup(&State::Stale, Some(other), exe(), true));
+        assert!(!register_on_startup(
+            &State::Stale,
+            Some(other),
+            exe(),
+            true
+        ));
         // Stale and naming an exe that is gone (a moved copy): repair to this one.
-        assert!(repair_on_startup(&State::Stale, Some(other), exe(), false));
+        assert!(register_on_startup(
+            &State::Stale,
+            Some(other),
+            exe(),
+            false
+        ));
         // Stale with no exe named at all (a partial registration): repair.
-        assert!(repair_on_startup(&State::Stale, None, exe(), false));
+        assert!(register_on_startup(&State::Stale, None, exe(), false));
     }
 
     #[test]

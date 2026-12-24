@@ -205,6 +205,9 @@ enum Msg {
         as_admin: bool,
     },
     App(Result<Option<String>, String>),
+    /// Writing the shortcut's edited target back ended: the target and arguments as
+    /// stored, or why it failed (the box then shows the old target again).
+    TargetSaved(Result<(PathBuf, String), String>),
     Native(Result<(), String>),
     Hash(HashState),
     Unblocked(Result<(), String>),
@@ -245,6 +248,11 @@ pub(crate) struct Properties {
     name_input: Entity<TextInput>,
     /// The name as it is on disk (what the box goes back to on Esc).
     name: String,
+    /// The shortcut target box, editable as in File Explorer's shortcut page; filled
+    /// when the items are read, and again after a save.
+    target_input: Entity<TextInput>,
+    /// A target save is under way (the box is not committed again meanwhile).
+    target_saving: bool,
     /// A rename under way, and what is asked about it.
     rename: rename::Rename,
     space: Option<Space>,
@@ -259,6 +267,7 @@ pub(crate) struct Properties {
     recursive: bool,
     tx: flume::Sender<Msg>,
     name_error: Option<String>,
+    target_error: Option<String>,
     attr_error: Option<String>,
     app_error: Option<String>,
     native_error: Option<String>,
@@ -347,9 +356,11 @@ impl Properties {
             input.set_text(name.clone(), cx);
             input
         });
+        let target_input = cx.new(|cx| TextInput::new("", cx).key_stop());
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input_focus = name_input.read(cx).focus_handle(cx);
+        let target_focus = target_input.read(cx).focus_handle(cx);
         let user_sized = SettingsStore::global(cx)
             .read(cx)
             .state
@@ -374,6 +385,26 @@ impl Properties {
             // Clicking elsewhere applies the name, like pressing Enter.
             cx.on_blur(&input_focus, window, |this, window, cx| {
                 this.commit_name(window, cx);
+            }),
+            cx.subscribe_in(
+                &target_input,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Confirm => this.commit_target(cx),
+                    InputEvent::Cancel => {
+                        this.target_error = None;
+                        this.revert_target(cx);
+                    }
+                    InputEvent::Changed => {
+                        if this.target_error.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            // Clicking elsewhere saves the target, like pressing Enter.
+            cx.on_blur(&target_focus, window, |this, _, cx| {
+                this.commit_target(cx);
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::workspace::apply_theme(window, cx);
@@ -414,6 +445,8 @@ impl Properties {
             menu_keys: false,
             name_input,
             name,
+            target_input,
+            target_saving: false,
             rename: rename::Rename::default(),
             space: None,
             counting: Counting::Running,
@@ -424,6 +457,7 @@ impl Properties {
             recursive: false,
             tx,
             name_error: None,
+            target_error: None,
             attr_error: None,
             app_error: None,
             native_error: None,
@@ -529,7 +563,32 @@ impl Properties {
     fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Loaded(loaded) => {
+                // The target box starts from what the shortcut holds.
+                if let Some(target) = &loaded.target {
+                    let text = crate::shell::shortcut_target_text(target, &loaded.target_args);
+                    self.target_input
+                        .update(cx, |input, cx| input.set_text(text, cx));
+                }
                 self.loaded = Some(*loaded);
+            }
+            Msg::TargetSaved(result) => {
+                self.target_saving = false;
+                match result {
+                    Ok((target, arguments)) => {
+                        self.target_error = None;
+                        if let Some(loaded) = self.loaded.as_mut() {
+                            loaded.target = Some(target);
+                            loaded.target_args = arguments;
+                        }
+                        self.revert_target(cx);
+                    }
+                    Err(error) => {
+                        self.target_error =
+                            Some(t!("props.target_failed", error = error).into_owned());
+                        // What is shown is what is on disk.
+                        self.revert_target(cx);
+                    }
+                }
             }
             Msg::TableTime(volume, time) => {
                 use crate::settings::TableTime;
@@ -636,6 +695,11 @@ impl Properties {
     #[cfg(test)]
     pub(crate) fn name_input_for_test(&self) -> Entity<TextInput> {
         self.name_input.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn target_input_for_test(&self) -> Entity<TextInput> {
+        self.target_input.clone()
     }
 
     #[cfg(test)]

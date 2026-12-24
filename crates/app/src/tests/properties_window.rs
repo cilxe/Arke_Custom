@@ -715,7 +715,8 @@ fn no_change_button_where_the_default_app_cannot_be_set(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("props-change-app").is_none());
 }
 
-/// A shortcut shows where it points.
+/// A shortcut shows where it points, in a box that can be edited as in File Explorer's
+/// shortcut page, with "Open file location" beside it.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_shortcut_shows_its_target(cx: &mut TestAppContext) {
@@ -727,14 +728,87 @@ fn a_shortcut_shows_its_target(cx: &mut TestAppContext) {
         PathBuf::from(r"D:\tools\app.exe"),
         false,
     ));
+    shell
+        .shortcut_arguments
+        .lock()
+        .push((PathBuf::from(r"C:\p\go.lnk"), "--flag".to_owned()));
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\go.lnk", false)]);
     ready(cx, &view);
+    let input = view.update(cx, |v, _| v.target_input_for_test());
     assert_eq!(
-        info(cx, "Target").as_deref(),
-        Some(r"D:\tools\app.exe"),
-        "a link to where it points"
+        input.read_with(cx, |i, _| i.text().to_owned()),
+        r"D:\tools\app.exe --flag",
+        "the target and its arguments, editable"
     );
     assert!(cx.debug_bounds("props-target").is_some());
+    assert!(cx.debug_bounds("props-target-location").is_some());
+    // Clicking the box only edits: nothing is opened or revealed.
+    click(cx, "props-target");
+    assert!(shell.opened.lock().is_empty());
+    assert!(shell.revealed.lock().is_empty());
+}
+
+/// Editing the target and pressing Enter writes it back with its arguments; Esc
+/// restores it; a failed save explains itself and the box shows the stored target.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_shortcut_target_is_edited(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("go.lnk", 900)]);
+    let shell = Arc::new(FakeShell::default());
+    shell.shortcuts.lock().push((
+        PathBuf::from(r"C:\p\go.lnk"),
+        PathBuf::from(r"D:\tools\app.exe"),
+        false,
+    ));
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\go.lnk", false)]);
+    ready(cx, &view);
+    let input = view.update(cx, |v, _| v.target_input_for_test());
+    let focus = input.read_with(cx, gpui::Focusable::focus_handle);
+    cx.update(|window, cx| window.focus(&focus, cx));
+
+    // Esc restores the stored target; nothing is written.
+    input.update(cx, |i, cx| i.set_text(r"D:\other\app.exe", cx));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        input.read_with(cx, |i, _| i.text().to_owned()),
+        r"D:\tools\app.exe"
+    );
+    assert!(shell.shortcut_target_writes.lock().is_empty());
+
+    // Enter saves the new target with its arguments.
+    input.update(cx, |i, cx| {
+        i.set_text(r#""C:\Program Files\app\app.exe" --flag"#, cx)
+    });
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, "the target to be saved", |_| {
+        !shell.shortcut_target_writes.lock().is_empty()
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *shell.shortcut_target_writes.lock(),
+        vec![(
+            PathBuf::from(r"C:\p\go.lnk"),
+            r#""C:\Program Files\app\app.exe" --flag"#.to_owned()
+        )]
+    );
+    assert_eq!(
+        input.read_with(cx, |i, _| i.text().to_owned()),
+        r#""C:\Program Files\app\app.exe" --flag"#
+    );
+    assert!(errors(cx).is_empty());
+
+    // A failed save (a read-only shortcut, say) is explained and the box reverts.
+    *shell.shortcut_target_error.lock() = Some("access denied".to_owned());
+    input.update(cx, |i, cx| i.set_text(r"D:\gone\app.exe", cx));
+    cx.simulate_keystrokes("enter");
+    wait_screen(cx, "the failure", |cx| !errors(cx).is_empty());
+    assert_eq!(
+        input.read_with(cx, |i, _| i.text().to_owned()),
+        r#""C:\Program Files\app\app.exe" --flag"#,
+        "back to what is stored"
+    );
+    assert!(cx.debug_bounds("props-target-error").is_some());
 }
 
 /// A symbolic link or junction shows where it points in the General card, not only behind

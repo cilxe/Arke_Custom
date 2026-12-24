@@ -180,6 +180,46 @@ pub fn pipe_name(nonce: &str) -> String {
     format!("{PIPE_PREFIX}{nonce}")
 }
 
+/// What the DLL should conclude while it waits for the native handler's verb to flip
+/// after invoking it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlipVerdict {
+    /// Done: the verb flipped, or the invoke succeeded and the grace period passed.
+    Success,
+    /// Neither success nor failure yet; ask again.
+    KeepWaiting,
+    /// The invoke failed and the verb never flipped: a real failure.
+    TimedOut,
+}
+
+/// The verdict for one poll of the offered verb.
+///
+/// The verb flipping is the strongest evidence, but it is not always forthcoming:
+/// pinning a loose exe (an installer in Downloads, say) puts it on Start while the
+/// handler keeps offering "Pin" for the file itself — the pin lives on the Start-menu
+/// shortcut Windows made, not on the file — so a flip-only criterion reported a
+/// timeout for a pin that had visibly happened (real PC, v0.14.2-custom.3). A
+/// successful `InvokeCommand` from inside Explorer is therefore accepted once a
+/// short grace period has passed without the flip (the grace still lets a fast flip
+/// be the evidence, and gives the handler's async tail time to land). A refused
+/// invoke gets no such trust: it waits the full timeout for a flip, then fails.
+#[must_use]
+pub fn flip_verdict(
+    invoke_ok: bool,
+    flipped: bool,
+    elapsed: std::time::Duration,
+    grace: std::time::Duration,
+    timeout: std::time::Duration,
+) -> FlipVerdict {
+    if flipped || (invoke_ok && elapsed >= grace) {
+        FlipVerdict::Success
+    } else if elapsed >= timeout {
+        FlipVerdict::TimedOut
+    } else {
+        FlipVerdict::KeepWaiting
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +308,42 @@ mod tests {
         assert_eq!(
             pipe_name("f9202266-05b2-4827-952a-fc416fdfef31"),
             r"\\.\pipe\Arke.StartPin.f9202266-05b2-4827-952a-fc416fdfef31"
+        );
+    }
+
+    #[test]
+    fn a_successful_invoke_is_not_a_timeout_when_the_verb_never_flips() {
+        use std::time::Duration;
+        let grace = Duration::from_secs(3);
+        let timeout = Duration::from_secs(10);
+        let at = |secs| Duration::from_secs(secs);
+        // The flip is success at once, whichever way the invoke went.
+        assert_eq!(
+            flip_verdict(true, true, at(0), grace, timeout),
+            FlipVerdict::Success
+        );
+        assert_eq!(
+            flip_verdict(false, true, at(9), grace, timeout),
+            FlipVerdict::Success
+        );
+        // A successful invoke with no flip: wait out the grace, then succeed
+        // (the loose-exe pin whose verb stays "Pin" — the custom.3 misreport).
+        assert_eq!(
+            flip_verdict(true, false, at(1), grace, timeout),
+            FlipVerdict::KeepWaiting
+        );
+        assert_eq!(
+            flip_verdict(true, false, at(3), grace, timeout),
+            FlipVerdict::Success
+        );
+        // A refused invoke earns no trust: full wait, then a real timeout.
+        assert_eq!(
+            flip_verdict(false, false, at(3), grace, timeout),
+            FlipVerdict::KeepWaiting
+        );
+        assert_eq!(
+            flip_verdict(false, false, at(10), grace, timeout),
+            FlipVerdict::TimedOut
         );
     }
 }

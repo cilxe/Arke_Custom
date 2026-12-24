@@ -2228,6 +2228,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/properties.rs is_loaded_for_test", INSIDE),
     ("app/properties.rs is_stopped_for_test", INSIDE),
     ("app/properties.rs name_input_for_test", REACHES),
+    ("app/properties.rs target_input_for_test", REACHES),
     ("app/update.rs set_for_test", SETS_UP),
     ("app/update_quiet.rs set_host_for_test", SETS_UP),
     ("app/whats_new.rs set_localized_changelog_for_test", SETS_UP),

@@ -1842,6 +1842,24 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         None
     }
+    /// Whether a shortcut's target can be edited in Properties, as in File Explorer's
+    /// shortcut page (only Windows has `.lnk` files to write back).
+    fn edits_shortcut_target(&self) -> bool {
+        cfg!(windows)
+    }
+    /// Writes the target typed in Properties (`text`: the path, quoted where it holds a
+    /// space, then the arguments) into the shortcut at `path`, as File Explorer's shortcut
+    /// page does on OK. Returns the target and arguments as stored. A target that does not
+    /// exist, or a shortcut that cannot be written (read-only, no permission), is an error
+    /// and leaves the shortcut unchanged. Background thread.
+    fn update_shortcut_target(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Result<(PathBuf, String), ShellError> {
+        let _ = (path, text);
+        Err(ShellError::Unsupported)
+    }
     /// Cloud files "Always keep on this device" / "Free up space", recursive for folders. The sync client does the
     /// actual download or eviction. Background thread.
     fn set_cloud_pin(&self, paths: &[PathBuf], pin: CloudPin) -> Result<(), ShellError> {
@@ -2241,20 +2259,61 @@ pub(crate) fn shortcut_path_named(
 }
 
 /// A shortcut's target as Properties shows (and copies) it: the target path, then the
-/// arguments it is started with, as in File Explorer's shortcut Properties. With arguments
-/// a target holding a space is quoted, so the whole text is the command line as stored;
-/// without, the path stands alone as before. Pure.
+/// arguments it is started with, as in File Explorer's shortcut Properties. A target
+/// holding a space is quoted, with or without arguments, so the whole text is the command
+/// line as stored and can be edited and read back ([`parse_shortcut_target_text`]). Pure.
 pub(crate) fn shortcut_target_text(target: &Path, arguments: &str) -> String {
     let arguments = arguments.trim();
-    if arguments.is_empty() {
-        return target.display().to_string();
-    }
     let target = target.display().to_string();
-    if target.contains(' ') && !target.starts_with('"') {
-        format!("\"{target}\" {arguments}")
+    let target = if target.contains(' ') && !target.starts_with('"') {
+        format!("\"{target}\"")
+    } else {
+        target
+    };
+    if arguments.is_empty() {
+        target
     } else {
         format!("{target} {arguments}")
     }
+}
+
+/// The target and arguments in the text typed in Properties, the inverse of
+/// [`shortcut_target_text`]: a quoted path is taken as it stands and the rest is the
+/// arguments. Unquoted, a path holding spaces is ambiguous, so the longest leading part
+/// `exists` accepts is the target and the rest the arguments (the whole text first, so a
+/// path with spaces and no arguments still reads whole); where no leading part exists,
+/// the first word is the target, for the caller to refuse as not existing. `None` for
+/// blank text, an unclosed quote, or an empty quoted path. Pure but for `exists`.
+pub(crate) fn parse_shortcut_target_text(
+    text: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<(PathBuf, String)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(rest) = text.strip_prefix('"') {
+        let (target, arguments) = rest.split_once('"')?;
+        let target = target.trim();
+        if target.is_empty() {
+            return None;
+        }
+        return Some((PathBuf::from(target), arguments.trim().to_owned()));
+    }
+    // Split points at each space, longest leading part first.
+    let mut splits: Vec<usize> = text.match_indices(' ').map(|(ix, _)| ix).collect();
+    splits.push(text.len());
+    for ix in splits.into_iter().rev() {
+        let target = text[..ix].trim_end();
+        if !target.is_empty() && exists(Path::new(target)) {
+            return Some((PathBuf::from(target), text[ix..].trim().to_owned()));
+        }
+    }
+    let (target, arguments) = match text.split_once(' ') {
+        Some((target, arguments)) => (target, arguments.trim()),
+        None => (text, ""),
+    };
+    Some((PathBuf::from(target), arguments.to_owned()))
 }
 
 #[cfg(test)]
@@ -2273,8 +2332,8 @@ mod direct_verb_tests {
         assert_eq!(direct_verb_target(&two), None);
     }
 
-    /// A shortcut's target carries its arguments after it, quoted where the path needs it;
-    /// no arguments (or only blanks) leaves the path alone.
+    /// A shortcut's target carries its arguments after it, quoted where the path needs it
+    /// (with or without arguments, so the text can be edited and read back).
     #[test]
     fn a_shortcut_target_text_carries_its_arguments() {
         let app = Path::new(r"D:\tools\app.exe");
@@ -2287,6 +2346,54 @@ mod direct_verb_tests {
         assert_eq!(
             shortcut_target_text(Path::new(r"C:\Program Files\app\app.exe"), " --flag "),
             r#""C:\Program Files\app\app.exe" --flag"#
+        );
+        assert_eq!(
+            shortcut_target_text(Path::new(r"C:\Program Files\app\app.exe"), ""),
+            r#""C:\Program Files\app\app.exe""#
+        );
+    }
+
+    /// The typed target text reads back: quoted paths as they stand, an unquoted path
+    /// holding spaces by the longest leading part that exists, and the first word where
+    /// nothing exists (for the caller to refuse).
+    #[test]
+    fn a_shortcut_target_text_is_parsed_back() {
+        let none = |_: &Path| false;
+        let parse = |text: &str| parse_shortcut_target_text(text, none);
+        assert_eq!(
+            parse(r#""C:\Program Files\app\app.exe" --flag "a b""#),
+            Some((
+                PathBuf::from(r"C:\Program Files\app\app.exe"),
+                r#"--flag "a b""#.to_owned()
+            ))
+        );
+        assert_eq!(
+            parse(r"D:\tools\app.exe --flag"),
+            Some((PathBuf::from(r"D:\tools\app.exe"), "--flag".to_owned()))
+        );
+        assert_eq!(
+            parse(r"  D:\tools\app.exe  "),
+            Some((PathBuf::from(r"D:\tools\app.exe"), String::new()))
+        );
+        assert_eq!(parse(""), None);
+        assert_eq!(parse("   "), None);
+        assert_eq!(parse(r#""C:\Program Files\app.exe"#), None);
+        assert_eq!(parse(r#"""" --flag"#), None);
+        // Unquoted with spaces: the longest existing leading part is the target.
+        let app = Path::new(r"C:\Program Files\app\app.exe");
+        let exists = |path: &Path| path == app;
+        assert_eq!(
+            parse_shortcut_target_text(r"C:\Program Files\app\app.exe --flag", exists),
+            Some((app.to_path_buf(), "--flag".to_owned()))
+        );
+        assert_eq!(
+            parse_shortcut_target_text(r"C:\Program Files\app\app.exe", exists),
+            Some((app.to_path_buf(), String::new()))
+        );
+        // Nothing exists: the first word, so the refusal names it.
+        assert_eq!(
+            parse(r"C:\gone\app.exe --flag"),
+            Some((PathBuf::from(r"C:\gone\app.exe"), "--flag".to_owned()))
         );
     }
 

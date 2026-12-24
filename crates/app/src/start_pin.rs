@@ -3,9 +3,10 @@
 //! Windows' native handler only answers explorer.exe, so the menu item can't run it the way
 //! other Windows commands run. Arke intercepts the verb (as it does Share's) and asks
 //! Explorer to load the bridge DLL embedded here, which does the pin from inside Explorer
-//! (`crates/start-pin`, `crates/platform/src/windows/start_pin.rs`). Registration is lazy:
-//! the first click extracts the DLL and writes the per-user keys (HKCU, no administrator),
-//! in installed and portable copies alike. There is one registration per user: it names the
+//! (`crates/start-pin`, `crates/platform/src/windows/start_pin.rs`). Registration is done
+//! ahead of need: at startup the DLL is extracted and the per-user keys written (HKCU, no
+//! administrator), so the first click only triggers; a click registers on the spot when
+//! that hasn't happened (a portable copy, a failed startup registration). There is one registration per user: it names the
 //! Arke copy that last used the feature, and a click from another copy repoints it there
 //! (repairing a moved exe on the way). A build without the DLL embedded (a plain
 //! `cargo build`, or the wrong architecture for the machine) hides the menu item instead of
@@ -48,10 +49,11 @@ pub(crate) fn invoke(path: &Path, pin: bool) -> Result<(), Failure> {
     crate::platform::start_pin::invoke(path, pin, DLL)
 }
 
-/// Keeps the registration in step with the setting, in the background: on repairs an
-/// existing registration that names this copy (or a copy that is gone), off unregisters and
-/// deletes the extracted DLLs. Portable copies follow too; when a portable copy may act at
-/// startup is `follow_settings`' call.
+/// Keeps the registration in step with the setting, in the background: on registers ahead
+/// of the first click (or repairs a registration naming this copy, or a copy that is
+/// gone), off unregisters and deletes the extracted DLLs. A failure is only logged; the
+/// click's own registration is the fallback. Portable copies follow too; when a portable
+/// copy may act at startup is `follow_settings`' call.
 pub(crate) fn follow(enabled: bool) {
     crate::explorer::spawn_thread("start-pin-follow", move || {
         if let Err(err) = crate::platform::start_pin::follow(enabled, DLL) {

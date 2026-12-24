@@ -9,6 +9,8 @@ use arke_core::EntryKind;
 use arke_core::takeover::Target;
 use gpui::{App, Context, Window};
 
+use rust_i18n::t;
+
 use super::hash::hash_file;
 use super::{CloseProperties, Counting, HashState, Msg, Properties, Tri};
 use crate::explorer::{Explorer, spawn_thread};
@@ -133,6 +135,64 @@ impl Properties {
                 .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Native(result));
         });
+    }
+
+    // ───────────────────────── Shortcut target ─────────────────────────
+
+    /// The target as the shortcut holds it, as the box shows it; `None` where the item
+    /// is not a shortcut with a target shown.
+    fn shown_target(&self) -> Option<String> {
+        let loaded = self.loaded.as_ref()?;
+        let target = loaded.target.as_ref()?;
+        Some(crate::shell::shortcut_target_text(
+            target,
+            &loaded.target_args,
+        ))
+    }
+
+    /// The box shows the target as stored again (Esc, and after a save either way).
+    pub(super) fn revert_target(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.shown_target() {
+            self.target_input
+                .update(cx, |input, cx| input.set_text(text, cx));
+        }
+        cx.notify();
+    }
+
+    /// Saves the typed target into the shortcut, if that is a change, as File Explorer's
+    /// shortcut page does on OK. Blank or unparseable text is refused here; a target
+    /// that does not exist or a shortcut that cannot be written is refused by the save,
+    /// and the box goes back to the stored target with the reason under it.
+    pub(super) fn commit_target(&mut self, cx: &mut Context<Self>) {
+        if self.target_saving || !self.services.shell.edits_shortcut_target() {
+            return;
+        }
+        let (Some(shown), Some(row)) = (self.shown_target(), self.single()) else {
+            return;
+        };
+        let link = row.path.clone();
+        let typed = self.target_input.read(cx).text().trim().to_owned();
+        if typed == shown {
+            return;
+        }
+        // Only the shape is checked here (blank, an unclosed quote); which leading part
+        // is the path is settled where the file system can be asked.
+        if crate::shell::parse_shortcut_target_text(&typed, |_| false).is_none() {
+            self.target_error = Some(t!("props.target_invalid", path = typed).into_owned());
+            self.revert_target(cx);
+            return;
+        }
+        self.target_saving = true;
+        self.target_error = None;
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        spawn_thread("properties-target", move || {
+            let result = shell
+                .update_shortcut_target(&link, &typed)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Msg::TargetSaved(result));
+        });
+        cx.notify();
     }
 
     /// Shows `path` in Arke: its folder in the window used last, with the item selected.

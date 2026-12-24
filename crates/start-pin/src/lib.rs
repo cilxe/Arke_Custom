@@ -73,6 +73,9 @@ mod dll {
     /// How long the state may take to flip after invoking, and how often it is asked.
     const FLIP_TIMEOUT: Duration = Duration::from_secs(10);
     const FLIP_POLL: Duration = Duration::from_millis(100);
+    /// After a successful invoke with no flip, how long to keep asking before the
+    /// invoke's own success is accepted (see `protocol::flip_verdict`).
+    const INVOKE_GRACE: Duration = Duration::from_secs(3);
     /// `HRESULT_FROM_WIN32(ERROR_TIMEOUT)`: the state never flipped.
     const HR_TIMEOUT: i32 = 0x8007_05B4_u32.cast_signed();
 
@@ -548,9 +551,10 @@ mod dll {
     }
 
     /// Pins or unpins the request's item through the native handler, from inside Explorer.
-    /// Idempotent: already in the wanted state is success without invoking. Success is only
-    /// ever the verb flipping (or already being right) — the invoke's own `HRESULT` is not
-    /// evidence, so it is not trusted either way.
+    /// Idempotent: already in the wanted state is success without invoking. Success is the
+    /// verb flipping, or — when it never flips, as for a loose exe whose pin lives on the
+    /// Start-menu shortcut Windows made — a successful invoke plus a short grace period
+    /// (`protocol::flip_verdict`). A refused invoke is never trusted.
     fn pin_or_unpin(request: &Request) -> i32 {
         // SAFETY: first COM call on this worker thread; uninitialized below on every path
         // where it succeeded.
@@ -634,19 +638,28 @@ mod dll {
         if verb.eq_ignore_ascii_case(wanted) {
             return S_OK.0;
         }
-        // Invoke errors are not the verdict (see above): only the flip is. A refused invoke
-        // still gets its poll, then the timeout says it didn't happen.
-        let _ = invoke_verb(parent, &data);
-        let deadline = Instant::now() + FLIP_TIMEOUT;
+        // The flip is the best evidence; a successful invoke is accepted after the
+        // grace period when no flip comes (a loose exe's verb stays "Pin" even though
+        // the pin landed — that was the custom.3 timeout misreport). A refused invoke
+        // still gets its full poll, then the timeout says it didn't happen.
+        let invoke_ok = invoke_verb(parent, &data).is_ok();
+        let started = Instant::now();
         loop {
             pump_for(FLIP_POLL);
-            if let Ok(Some((verb, _))) = offered_verb(parent, &data)
-                && verb.eq_ignore_ascii_case(wanted)
-            {
-                return S_OK.0;
-            }
-            if Instant::now() >= deadline {
-                return HR_TIMEOUT;
+            let flipped = matches!(
+                offered_verb(parent, &data),
+                Ok(Some((verb, _))) if verb.eq_ignore_ascii_case(wanted)
+            );
+            match protocol::flip_verdict(
+                invoke_ok,
+                flipped,
+                started.elapsed(),
+                INVOKE_GRACE,
+                FLIP_TIMEOUT,
+            ) {
+                protocol::FlipVerdict::Success => return S_OK.0,
+                protocol::FlipVerdict::TimedOut => return HR_TIMEOUT,
+                protocol::FlipVerdict::KeepWaiting => {}
             }
         }
     }

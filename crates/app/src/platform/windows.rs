@@ -2584,6 +2584,15 @@ impl Shell for WinShell {
         read_shortcut_arguments(path)
     }
 
+    fn update_shortcut_target(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Result<(PathBuf, String), ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        write_shortcut_target(path, text)
+    }
+
     fn file_details(&self, path: &Path) -> crate::shell::FileDetails {
         use std::os::windows::fs::MetadataExt;
         debug_assert!(!arke_core::fs::is_ui_thread());
@@ -4365,6 +4374,52 @@ fn read_shortcut_record(path: &Path) -> Option<(PathBuf, Option<bool>)> {
     Some((target, folder))
 }
 
+/// Writes the target typed in Properties into the shortcut at `path`, as File Explorer's
+/// shortcut page does: the text is parsed ([`crate::shell::parse_shortcut_target_text`],
+/// an unquoted path with spaces by its longest existing leading part), the target must
+/// exist (one holding `%VAR%` is taken as typed, as Explorer keeps it), and the link is
+/// loaded read-write, given the new path and arguments, and saved over itself. Any
+/// failure (no such target, a read-only shortcut, no permission) is an error and leaves
+/// the shortcut unchanged.
+fn write_shortcut_target(path: &Path, text: &str) -> Result<(PathBuf, String), ShellError> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READWRITE,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    let invalid = || {
+        ShellError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            t!("props.target_invalid", path = text.trim()),
+        ))
+    };
+    let (target, arguments) =
+        crate::shell::parse_shortcut_target_text(text, |candidate| candidate.exists())
+            .ok_or_else(invalid)?;
+    if !target.to_string_lossy().contains('%') && !target.exists() {
+        return Err(ShellError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            t!("props.target_invalid", path = target.display()),
+        )));
+    }
+    let _com = fileops::Com::init()?;
+    let path_w = wide(path.as_os_str());
+    // SAFETY: COM is initialized on this thread. ShellLink is built in.
+    let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
+    let file: IPersistFile = link.cast()?;
+    // SAFETY: a plain call on a valid object; path_w is NUL-terminated and outlives the
+    // call. Read-write, so a read-only shortcut fails here rather than at the save.
+    unsafe { file.Load(PCWSTR(path_w.as_ptr()), STGM_READWRITE) }?;
+    let target_w = wide(target.as_os_str());
+    // SAFETY: a plain call on a valid link; target_w is NUL-terminated and outlives it.
+    unsafe { link.SetPath(PCWSTR(target_w.as_ptr())) }?;
+    let arguments_w = wide(&arguments);
+    // SAFETY: as above, with arguments_w.
+    unsafe { link.SetArguments(PCWSTR(arguments_w.as_ptr())) }?;
+    // SAFETY: as above; saving over the file it was loaded from.
+    unsafe { file.Save(PCWSTR(path_w.as_ptr()), true) }?;
+    Ok((target, arguments))
+}
+
 /// The arguments the shortcut at `path` starts its target with, as stored in the `.lnk`;
 /// `None` when it has none or they can't be read. Reads the `.lnk` only.
 fn read_shortcut_arguments(path: &Path) -> Option<String> {
@@ -4461,6 +4516,61 @@ mod shortcut_tests {
         );
         let without = make("without.lnk", None);
         assert_eq!(read_shortcut_arguments(&without), None);
+    }
+
+    /// The target typed in Properties is written back with its arguments; a target that
+    /// does not exist and a read-only shortcut are refused and leave the link unchanged.
+    #[test]
+    fn a_shortcut_target_is_written_back() {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        use windows::core::Interface as _;
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("my app.exe");
+        std::fs::write(&app, b"").unwrap();
+        let other = dir.path().join("other.exe");
+        std::fs::write(&other, b"").unwrap();
+        let link_path = dir.path().join("go.lnk");
+        {
+            let _com = crate::platform::windows::fileops::Com::init().unwrap();
+            // SAFETY: COM is initialized on this thread; ShellLink is built in.
+            let link: IShellLinkW =
+                unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+            let target = wide(other.as_os_str());
+            // SAFETY: target is NUL-terminated and outlives the call.
+            unsafe { link.SetPath(PCWSTR(target.as_ptr())) }.unwrap();
+            let file = wide(link_path.as_os_str());
+            let saved: IPersistFile = link.cast().unwrap();
+            // SAFETY: file is NUL-terminated and outlives the call.
+            unsafe { saved.Save(PCWSTR(file.as_ptr()), true) }.unwrap();
+        }
+        // Quoted path with spaces, arguments added.
+        let typed = format!("\"{}\" --flag \"a b\"", app.display());
+        assert_eq!(
+            write_shortcut_target(&link_path, &typed).unwrap(),
+            (app.clone(), r#"--flag "a b""#.to_owned())
+        );
+        assert_eq!(read_shortcut(&link_path), Some((app.clone(), false)));
+        assert_eq!(
+            read_shortcut_arguments(&link_path).as_deref(),
+            Some(r#"--flag "a b""#)
+        );
+        // Unquoted with spaces: the existing path is the target, the rest arguments.
+        let typed = format!("{} --other", app.display());
+        assert_eq!(
+            write_shortcut_target(&link_path, &typed).unwrap(),
+            (app.clone(), "--other".to_owned())
+        );
+        // A target that does not exist is refused; the link keeps the old one.
+        let gone = dir.path().join("gone.exe");
+        assert!(write_shortcut_target(&link_path, &gone.display().to_string()).is_err());
+        assert_eq!(read_shortcut(&link_path), Some((app.clone(), false)));
+        // A read-only shortcut cannot be written.
+        let mut permissions = std::fs::metadata(&link_path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&link_path, permissions).unwrap();
+        assert!(write_shortcut_target(&link_path, &other.display().to_string()).is_err());
+        assert_eq!(read_shortcut(&link_path), Some((app, false)));
     }
 }
 

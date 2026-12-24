@@ -4,9 +4,11 @@
 //! Windows' native Start-pin handler only answers explorer.exe, so Arke asks Explorer's own
 //! shell dispatch to run Arke's verb on a throwaway `.arke-start-pin` file; that loads the
 //! bridge DLL into Explorer, which connects back to the named pipe created here and does the
-//! pin from inside. Registration (HKCU only, `arke_core::start_pin`) is lazy: the first click
-//! extracts the embedded DLL to `%LOCALAPPDATA%\Arke\start-pin\<hash>\` and writes the keys,
-//! after checking nobody else holds them. Nothing is triggered until the registration is
+//! pin from inside. Registration (HKCU only, `arke_core::start_pin`) happens ahead of need:
+//! at startup (and when the setting is turned on) the embedded DLL is extracted to
+//! `%LOCALAPPDATA%\Arke\start-pin\<hash>\` and the keys written, after checking nobody else
+//! holds them, so the first click only triggers. A click still registers on the spot when
+//! that hasn't happened (a portable copy, a failed startup registration). Nothing is triggered until the registration is
 //! verified current, so a broken setup can never put an "open with" dialog in front of the
 //! user. Blocking; call from a background thread. The whole exchange has a 15 s deadline.
 
@@ -331,9 +333,10 @@ pub fn remove() -> Result<(), Failure> {
     Ok(())
 }
 
-/// Keeps the registration in step with the setting, at startup and when it changes. On: only
-/// repairs a registration that already names this exe, or one whose exe is gone (a moved
-/// copy); a first registration waits for the first click, and a registration naming another
+/// Keeps the registration in step with the setting, at startup and when it changes. On:
+/// registers ahead of the first click — a first registration, a repair of one naming this
+/// exe, or one whose exe is gone (a moved copy). A registration already current for this
+/// exe and DLL is left untouched (no registry rewrite on every start); one naming another
 /// copy that is still there is left alone — the one registration names the copy that last
 /// used the feature, and a click repoints it. Off: unregisters and deletes the DLLs.
 pub fn follow(enabled: bool, dll: &[u8]) -> Result<(), Failure> {
@@ -365,7 +368,7 @@ pub fn follow(enabled: bool, dll: &[u8]) -> Result<(), Failure> {
             named
         }
     });
-    if registration::repair_on_startup(&state, named, &exe, registered_exists) {
+    if registration::register_on_startup(&state, named, &exe, registered_exists) {
         ensure_registered(dll).map(|_| ())
     } else {
         Ok(())

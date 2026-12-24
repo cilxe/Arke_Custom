@@ -390,13 +390,10 @@ impl Properties {
         if let Some(loaded) = self.loaded.as_ref()
             && let Some(target) = loaded.target.clone()
         {
-            rows.push(Self::target_row(
-                "props-target",
-                t!("props.shortcut_target").into_owned(),
-                target,
-                &loaded.target_args,
-                cx,
-            ));
+            rows.push(self.shortcut_target_row(target, &loaded.target_args, cx));
+            if let Some(e) = self.target_error.as_ref() {
+                rows.push(problem_text("props-target-error", e));
+            }
         }
         // A symbolic link's or junction's target is here too, not only behind "Windows
         // properties".
@@ -410,6 +407,64 @@ impl Properties {
             ));
         }
         card(Icon::Info, t!("props.general").into_owned(), rows)
+    }
+
+    /// The shortcut's target, editable as in File Explorer's shortcut page: the path
+    /// (quoted where it holds a space) and the arguments in a text box, saved on Enter
+    /// or on clicking elsewhere, Esc restoring it. Clicking the box only edits;
+    /// "Open file location" beside it shows the target in a window. Right-click still
+    /// copies the whole text. Where the target cannot be written back (not Windows),
+    /// the row is the plain link it was.
+    fn shortcut_target_row(
+        &self,
+        target: std::path::PathBuf,
+        arguments: &str,
+        cx: &mut Context<Self>,
+    ) -> CardRow {
+        let label = t!("props.shortcut_target").into_owned();
+        if !self.services.shell.edits_shortcut_target() {
+            return Self::target_row("props-target", label, target, arguments, cx);
+        }
+        let shown = crate::shell::shortcut_target_text(&target, arguments);
+        let copy = (label.clone(), shown);
+        field(
+            label,
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .child(
+                    div()
+                        .id("props-target")
+                        .debug_selector(|| "props-target".to_owned())
+                        .flex_1()
+                        .min_w_0()
+                        .h(theme::h_ctl())
+                        .px(theme::s_8())
+                        .flex()
+                        .items_center()
+                        .rounded(theme::r_8())
+                        .bg(theme::surface())
+                        .border_1()
+                        .border_color(if self.target_error.is_some() {
+                            theme::danger()
+                        } else {
+                            theme::line_strong()
+                        })
+                        .text_size(theme::fs_13())
+                        .child(self.target_input.clone()),
+                )
+                .child(button(
+                    "props-target-location",
+                    t!("menu.open_file_location"),
+                    cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        Self::reveal(&target, cx);
+                    }),
+                ))
+                .into_any_element(),
+            ROW_H + 8.,
+        )
+        .copyable(copy.0, copy.1, cx)
     }
 
     /// A row naming where an item points, with the arguments a shortcut starts it with
