@@ -1,5 +1,6 @@
-//! The cards (General and Times in the two columns; Attributes, where the space goes and
-//! Details as full-width bands under them) and the rows and controls they are built from.
+//! The cards (General and Times in the two columns; a shortcut's target, Attributes, where
+//! the space goes and Details as full-width bands under them) and the rows and controls
+//! they are built from.
 
 use arke_core::dirsize::Category;
 use arke_core::filetype::FileKind;
@@ -11,7 +12,8 @@ use gpui::{
 use rust_i18n::t;
 
 use super::{
-    Counting, DetailsState, Drive, EST_GAP, EST_HEADING, FieldMenu, HashState, Properties, Tri,
+    Counting, DetailsState, Drive, EST_GAP, EST_HEADING, EST_LINE, FieldMenu, HashState,
+    Properties, TARGET_MAX_LINES, Tri,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -34,6 +36,13 @@ struct CardRow {
 }
 
 const ROW_H: f32 = 42.;
+
+/// The rows a shortcut's target text wraps to in its full-width box, for sizing the
+/// window: about 80 characters a row there, at most [`TARGET_MAX_LINES`]. Only an
+/// estimate (the box itself measures); a narrow window wraps sooner and scrolls.
+fn target_rows(text: &str) -> usize {
+    text.chars().count().div_ceil(80).clamp(1, TARGET_MAX_LINES)
+}
 
 /// `element` with a right-click menu to copy the field: its value, its name, or both.
 /// The left click is the element's own (a link still goes where it went); the right one
@@ -387,14 +396,8 @@ impl Properties {
                 rows.push(problem_text("props-app-error", e));
             }
         }
-        if let Some(loaded) = self.loaded.as_ref()
-            && let Some(target) = loaded.target.clone()
-        {
-            rows.push(self.shortcut_target_row(target, &loaded.target_args, cx));
-            if let Some(e) = self.target_error.as_ref() {
-                rows.push(problem_text("props-target-error", e));
-            }
-        }
+        // A shortcut's target is not here: it is a full-width band under the columns
+        // (`shortcut_target_card`), so a long path has the whole window's width.
         // A symbolic link's or junction's target is here too, not only behind "Windows
         // properties".
         if let Some(target) = self.loaded.as_ref().and_then(|l| l.link_target.clone()) {
@@ -409,12 +412,28 @@ impl Properties {
         card(Icon::Info, t!("props.general").into_owned(), rows)
     }
 
+    /// A shortcut's target as a full-width band under the two columns, not a row of
+    /// the General card: in the left column alone the box had half the window and a
+    /// long path still showed only its tail, while the Times card on the right keeps
+    /// its place untouched. In a narrow window it stacks in the one column, likewise
+    /// at the full width. Nothing for anything but a shortcut.
+    pub(super) fn shortcut_target_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        let loaded = self.loaded.as_ref()?;
+        let target = loaded.target.clone()?;
+        let mut rows = vec![self.shortcut_target_row(target, &loaded.target_args, cx)];
+        if let Some(e) = self.target_error.as_ref() {
+            rows.push(problem_text("props-target-error", e));
+        }
+        Some(card(Icon::Info, t!("props.shortcut_target").into_owned(), rows))
+    }
+
     /// The shortcut's target, editable as in File Explorer's shortcut page: the path
     /// (quoted where it holds a space) and the arguments in a text box, saved on Enter
     /// or on clicking elsewhere, Esc restoring it. Clicking the box only edits;
-    /// "Open file location" beside it shows the target in a window. Right-click still
+    /// "Open file location" under it shows the target in a window. Right-click still
     /// copies the whole text. Where the target cannot be written back (not Windows),
-    /// the row is the plain link it was.
+    /// the row is the plain link it was. The card's heading is the label, so the box
+    /// itself spans the card's whole width.
     fn shortcut_target_row(
         &self,
         target: std::path::PathBuf,
@@ -422,25 +441,50 @@ impl Properties {
         cx: &mut Context<Self>,
     ) -> CardRow {
         let label = t!("props.shortcut_target").into_owned();
-        if !self.services.shell.edits_shortcut_target() {
-            return Self::target_row("props-target", label, target, arguments, cx);
-        }
         let shown = crate::shell::shortcut_target_text(&target, arguments);
-        let copy = (label.clone(), shown);
-        field(
-            label,
+        let copy = (label, shown.clone());
+        if !self.services.shell.edits_shortcut_target() {
+            return wide(
+                div()
+                    .id("props-target")
+                    .debug_selector(|| "props-target".to_owned())
+                    .a11y_row_button(shown.clone().into())
+                    .key_stop()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .text_size(theme::fs_13())
+                    .text_color(theme::signal())
+                    .hover(gpui::Styled::underline)
+                    .child(shown)
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        Self::reveal(&target, cx);
+                    }))
+                    .into_any_element(),
+                ROW_H,
+            )
+            .copyable(copy.0, copy.1, cx);
+        }
+        // Stacked, as on Explorer's shortcut page: the box takes the band's whole
+        // width (a path beside the button showed only its last few characters),
+        // the button under it at the right.
+        wide(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .items_center()
+                .flex_col()
                 .gap(theme::s_8())
                 .child(
                     div()
                         .id("props-target")
                         .debug_selector(|| "props-target".to_owned())
-                        .flex_1()
+                        .w_full()
                         .min_w_0()
-                        .h(theme::h_ctl())
+                        .min_h(theme::h_ctl())
                         .px(theme::s_8())
+                        .py(theme::s_6())
                         .flex()
                         .items_center()
                         .rounded(theme::r_8())
@@ -454,15 +498,19 @@ impl Properties {
                         .text_size(theme::fs_13())
                         .child(self.target_input.clone()),
                 )
-                .child(button(
-                    "props-target-location",
-                    t!("menu.open_file_location"),
-                    cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        Self::reveal(&target, cx);
-                    }),
-                ))
+                .child(
+                    div().flex().justify_end().child(button(
+                        "props-target-location",
+                        t!("menu.open_file_location"),
+                        cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            Self::reveal(&target, cx);
+                        }),
+                    )),
+                )
                 .into_any_element(),
-            ROW_H + 8.,
+            // The box at the rows its text wraps to (about 80 characters a row at
+            // the band's width), the button under it, the row's own padding.
+            ROW_H + 48. + EST_LINE * (target_rows(&copy.1) - 1) as f32,
         )
         .copyable(copy.0, copy.1, cx)
     }
@@ -486,6 +534,8 @@ impl Properties {
                 .debug_selector(move || id.to_owned())
                 .a11y_row_button(shown.clone().into())
                 .key_stop()
+                .min_w_0()
+                .truncate()
                 .cursor_pointer()
                 .text_size(theme::fs_13())
                 .text_color(theme::signal())

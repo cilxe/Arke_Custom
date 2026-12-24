@@ -716,7 +716,9 @@ fn no_change_button_where_the_default_app_cannot_be_set(cx: &mut TestAppContext)
 }
 
 /// A shortcut shows where it points, in a box that can be edited as in File Explorer's
-/// shortcut page, with "Open file location" beside it.
+/// shortcut page, with "Open file location" under it. The box is a full-width band
+/// under the two columns, not squeezed into the General card beside Times, and a
+/// long target wraps in it instead of scrolling sideways.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_shortcut_shows_its_target(cx: &mut TestAppContext) {
@@ -742,6 +744,13 @@ fn a_shortcut_shows_its_target(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("props-target").is_some());
     assert!(cx.debug_bounds("props-target-location").is_some());
+    // The band spans both columns: wider than the General card's column alone.
+    let target_w = cx.debug_bounds("props-target").unwrap().size.width;
+    let left_w = cx.debug_bounds("props-col-left").unwrap().size.width;
+    assert!(
+        target_w > left_w,
+        "target box {target_w:?} spans past the left column {left_w:?}"
+    );
     // Clicking the box only edits: nothing is opened or revealed.
     click(cx, "props-target");
     assert!(shell.opened.lock().is_empty());

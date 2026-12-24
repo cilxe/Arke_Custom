@@ -394,6 +394,9 @@ impl Render for Properties {
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
             let time = self.time_card(cx);
+            // A shortcut's target spans the whole window under the columns, so its
+            // box is not squeezed into the General card's half beside Times.
+            let target = self.shortcut_target_card(cx);
             // A drive has no attributes to set here, nor has anything in an archive.
             let settable = !self.is_drive() && !self.is_archived();
             let mut space = self.space_card(space_full_width(columns, time.is_some()));
@@ -401,8 +404,8 @@ impl Render for Properties {
             let details = self.details_card(columns, cx);
             // General on the left, Times on the right (the space card there when there
             // are no times); everything else is a full-width band under them, in the
-            // order space, attributes, details. No card is stacked into one column to
-            // fill it, so neither side leaves a blank the other has to match.
+            // order target, space, attributes, details. No card is stacked into one
+            // column to fill it, so neither side leaves a blank the other has to match.
             let (grid, grid_h, below) = if columns {
                 let right = time.or_else(|| space.take());
                 let grid_h = general.1.max(right.as_ref().map_or(0., |r| r.1));
@@ -429,15 +432,18 @@ impl Render for Properties {
                         )
                     })
                     .into_any_element();
-                let below: Vec<(AnyElement, f32)> =
-                    [space, security, details].into_iter().flatten().collect();
-                (grid, grid_h, below)
-            } else {
-                // One column, in reading order.
-                let cards: Vec<(AnyElement, f32)> = [Some(general), time, space, security, details]
+                let below: Vec<(AnyElement, f32)> = [target, space, security, details]
                     .into_iter()
                     .flatten()
                     .collect();
+                (grid, grid_h, below)
+            } else {
+                // One column, in reading order.
+                let cards: Vec<(AnyElement, f32)> =
+                    [Some(general), target, time, space, security, details]
+                        .into_iter()
+                        .flatten()
+                        .collect();
                 let grid_h = cards.iter().map(|(_, h)| h).sum::<f32>()
                     + EST_GAP * cards.len().saturating_sub(1) as f32;
                 let grid = div()

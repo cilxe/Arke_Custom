@@ -365,6 +365,7 @@ const STAYS_LOCAL: &[&str] = &[
     // rows are aligned label and value columns.
     "properties/cards.rs card",
     "properties/cards.rs general_card",
+    "properties/cards.rs shortcut_target_card",
     "properties/cards.rs time_card",
     "properties/cards.rs security_card",
     "properties/cards.rs space_card",

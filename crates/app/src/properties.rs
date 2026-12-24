@@ -80,6 +80,9 @@ const HERO_H: f32 = 96.;
 const EST_ACTIONS: f32 = 44.;
 const EST_HEADING: f32 = 34.;
 const EST_GAP: f32 = 14.;
+/// The most rows a shortcut's target box grows to as its text wraps; past that it
+/// scrolls inside, so a very long command line cannot take over the window.
+const TARGET_MAX_LINES: usize = 4;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -356,7 +359,15 @@ impl Properties {
             input.set_text(name.clone(), cx);
             input
         });
-        let target_input = cx.new(|cx| TextInput::new("", cx).key_stop());
+        let target_input = cx.new(|cx| {
+            let mut input = TextInput::new("", cx).key_stop();
+            // A long target wraps onto several rows at the left edge instead of
+            // scrolling sideways out of sight; Enter still saves (no line break is
+            // inserted), and past the cap the box scrolls inside.
+            input.set_wrap(Some(TARGET_MAX_LINES), cx);
+            input.set_wrap_centered(false, cx);
+            input
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input_focus = name_input.read(cx).focus_handle(cx);

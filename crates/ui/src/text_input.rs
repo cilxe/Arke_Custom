@@ -167,6 +167,9 @@ pub struct TextInput {
     scroll_x: Pixels,
     /// The most rows a wrapping box grows to ([`Self::set_wrap`]); `None`: one line.
     wrap_lines: Option<usize>,
+    /// Wrapped rows centered (the rename box under an icon), not at the left edge
+    /// ([`Self::set_wrap_centered`]).
+    wrap_centered: bool,
     /// A wrapping box's rows as drawn last.
     last_wrap: Option<Wrapped>,
     /// How far a wrapping box's rows are scrolled up, so the caret's row stays in view once the
@@ -321,6 +324,7 @@ impl TextInput {
             last_bounds: None,
             scroll_x: Pixels::ZERO,
             wrap_lines: None,
+            wrap_centered: true,
             last_wrap: None,
             scroll_y: Pixels::ZERO,
             caret_row: None,
@@ -351,11 +355,12 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Wraps the text onto as many rows as it takes, each centered, the box growing down to at
-    /// most `max_lines` rows and scrolling inside past that, as File Explorer's rename box under
-    /// an icon (#982). `None`: one line, scrolled sideways (the default). Up and Down move between
-    /// the rows, and Home and End go to the row's start and end (with Shift they select). Not for
-    /// a password field.
+    /// Wraps the text onto as many rows as it takes, each centered unless
+    /// [`Self::set_wrap_centered`] says otherwise, the box growing down to at most `max_lines`
+    /// rows and scrolling inside past that, as File Explorer's rename box under an icon (#982).
+    /// `None`: one line, scrolled sideways (the default). Up and Down move between the rows,
+    /// and Home and End go to the row's start and end (with Shift they select). Enter still
+    /// confirms; wrapping never inserts a line break. Not for a password field.
     pub fn set_wrap(&mut self, max_lines: Option<usize>, cx: &mut Context<Self>) {
         let max_lines = max_lines.map(|lines| lines.max(1));
         if self.wrap_lines == max_lines {
@@ -368,6 +373,17 @@ impl TextInput {
         self.scroll_x = Pixels::ZERO;
         self.scroll_y = Pixels::ZERO;
         self.caret_row = None;
+        cx.notify();
+    }
+
+    /// Wrapped rows at the left edge instead of centered: a path or a command line reads
+    /// from the left, unlike a name under an icon.
+    pub fn set_wrap_centered(&mut self, centered: bool, cx: &mut Context<Self>) {
+        if self.wrap_centered == centered {
+            return;
+        }
+        self.wrap_centered = centered;
+        self.last_wrap = None;
         cx.notify();
     }
 
@@ -1625,7 +1641,8 @@ struct WrapRow {
     start: usize,
     /// Its text, shaped on its own: offsets in it are from `start`.
     line: ShapedLine,
-    /// Where it starts from the box's left edge: rows are centered.
+    /// Where it starts from the box's left edge: rows are centered, or at the edge
+    /// ([`TextInput::set_wrap_centered`]).
     left: Pixels,
 }
 
@@ -2271,8 +2288,9 @@ impl Element for TextElement {
 }
 
 /// [`TextElement`]'s prepaint in a box that wraps ([`TextInput::set_wrap`]): the text `text`,
-/// drawn with `runs`, broken into rows as wide as the box, each shaped on its own and centered;
-/// the rows scrolled so the caret's is in view; the caret or the selection on them.
+/// drawn with `runs`, broken into rows as wide as the box, each shaped on its own and centered
+/// (or at the left edge); the rows scrolled so the caret's is in view; the caret or the
+/// selection on them.
 fn prepaint_wrapped(
     input: &TextInput,
     text: SharedString,
@@ -2296,7 +2314,11 @@ fn prepaint_wrapped(
                 &runs_in(runs, &(start..end)),
                 None,
             );
-            let left = ((bounds.size.width - line.width()) / 2.).max(Pixels::ZERO);
+            let left = if input.wrap_centered {
+                ((bounds.size.width - line.width()) / 2.).max(Pixels::ZERO)
+            } else {
+                Pixels::ZERO
+            };
             WrapRow { start, line, left }
         })
         .collect();
