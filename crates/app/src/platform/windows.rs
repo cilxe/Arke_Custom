@@ -4544,13 +4544,18 @@ mod shortcut_tests {
             // SAFETY: file is NUL-terminated and outlives the call.
             unsafe { saved.Save(PCWSTR(file.as_ptr()), true) }.unwrap();
         }
+        // The temp dir may be spelled with an 8.3 short name (`RUNNER~1` on CI) while
+        // `GetPath` answers with the long name; compare canonical forms of both sides.
+        let real = |path: &Path| arke_core::path::unverbatim(&std::fs::canonicalize(path).unwrap());
+        let written = |(target, arguments): (PathBuf, String)| (real(&target), arguments);
+        let recorded = || read_shortcut(&link_path).map(|(target, folder)| (real(&target), folder));
         // Quoted path with spaces, arguments added.
         let typed = format!("\"{}\" --flag \"a b\"", app.display());
         assert_eq!(
-            write_shortcut_target(&link_path, &typed).unwrap(),
-            (app.clone(), r#"--flag "a b""#.to_owned())
+            written(write_shortcut_target(&link_path, &typed).unwrap()),
+            (real(&app), r#"--flag "a b""#.to_owned())
         );
-        assert_eq!(read_shortcut(&link_path), Some((app.clone(), false)));
+        assert_eq!(recorded(), Some((real(&app), false)));
         assert_eq!(
             read_shortcut_arguments(&link_path).as_deref(),
             Some(r#"--flag "a b""#)
@@ -4558,19 +4563,19 @@ mod shortcut_tests {
         // Unquoted with spaces: the existing path is the target, the rest arguments.
         let typed = format!("{} --other", app.display());
         assert_eq!(
-            write_shortcut_target(&link_path, &typed).unwrap(),
-            (app.clone(), "--other".to_owned())
+            written(write_shortcut_target(&link_path, &typed).unwrap()),
+            (real(&app), "--other".to_owned())
         );
         // A target that does not exist is refused; the link keeps the old one.
         let gone = dir.path().join("gone.exe");
         assert!(write_shortcut_target(&link_path, &gone.display().to_string()).is_err());
-        assert_eq!(read_shortcut(&link_path), Some((app.clone(), false)));
+        assert_eq!(recorded(), Some((real(&app), false)));
         // A read-only shortcut cannot be written.
         let mut permissions = std::fs::metadata(&link_path).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&link_path, permissions).unwrap();
         assert!(write_shortcut_target(&link_path, &other.display().to_string()).is_err());
-        assert_eq!(read_shortcut(&link_path), Some((app, false)));
+        assert_eq!(recorded(), Some((real(&app), false)));
     }
 }
 
