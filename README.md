@@ -12,11 +12,11 @@ GPU-rendered, written in Rust, one small exe.</p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
 </p>
 
-<h2 align="center">✨ Arke_Custom — What's new vs. upstream （自定义版新增功能）</h2>
+<h2 align="center">✨ Arke_Custom — What's new vs. upstream</h2>
 
 > [!IMPORTANT]
 > **Arke_Custom** is a custom build of the official [Arke](https://github.com/Koimsurai/Arke)
-> (based on upstream **v0.14.2**), adding five features:
+> (based on upstream **v0.14.2**), adding six features:
 >
 > 1. **Name-conflict handling** — Settings › File operations › Copy and move › *On name conflict*:
 >    **Ask every time / Replace all / Keep both / Skip**, saved persistently, so pasting same-name
@@ -45,6 +45,10 @@ GPU-rendered, written in Rust, one small exe.</p>
 >    folder* (off by default, independent of *One tab per folder*): opening a folder that a
 >    pinned tab already shows jumps to that tab instead of opening a new one, even when the
 >    folder was asked to open in the background.
+> 6. **Preview** — Space Quick Look and the side pane show PE version info for exe/dll
+>    files; the main window title bar stays draggable during Space preview (the preview
+>    follows), and a preview can pop out into a standalone window where further Space
+>    previews open as tabs.
 >
 > On Linux the conflict default, the Properties details (general + media groups) and the
 > pinned-tab jump apply, but trash-first replace (local files), drive colors and Pin to
