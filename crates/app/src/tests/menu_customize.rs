@@ -932,6 +932,7 @@ fn the_icon_row_marks_where_a_row_goes_and_says_what_it_does_not_take(cx: &mut T
     use crate::menu_rows::{Place, Row, remember};
     let plain = Row {
         text: "Weigh it".to_owned(),
+        label: None,
         submenu: false,
         enabled: true,
         access: None,

@@ -18,6 +18,7 @@ const MORE: &str = "menu-editor entry more_options";
 fn item(text: &str, submenu: bool) -> Place {
     Place::Row(Row {
         text: text.to_owned(),
+        label: None,
         submenu,
         enabled: true,
         access: None,
