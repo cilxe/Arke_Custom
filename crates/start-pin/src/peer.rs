@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Who is on the other end of the pipe. Both halves check before trusting a byte: Arke checks
 //! that the pipe's client is this session's explorer.exe, and the DLL checks that the pipe's
 //! server is the Arke exe named in the registration. Image path, session and user must all

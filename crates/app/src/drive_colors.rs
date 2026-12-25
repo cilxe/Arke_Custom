@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Plugin patch (arke-drive-colors): a color per drive, so tabs (and, in the fuller mode,
 //! folder icons and the sidebar's drive rows) say at a glance which drive they are on.
 //! Asked for upstream in Koimsurai/Arke#2086; this is an independent implementation for the

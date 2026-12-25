@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Pin to Start" behind a neutral name: the real bridge is Windows-only
 //! (`crates/platform/src/windows/start_pin.rs`, with the DLL in `crates/start-pin`); elsewhere
 //! the menu item never shows and these do nothing.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What Arke and the DLL inside Explorer agree on: the names the registration uses, the pipe
 //! name, and the bytes of one request. Pure code, built on every system so the tests run
 //! anywhere; the Windows-only halves are in `lib.rs` (the DLL) and arke-platform (the client).

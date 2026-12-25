@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Pin to Start" / "Unpin from Start" in the Windows menu, run through Explorer.
 //!
 //! Windows' native handler only answers explorer.exe, so the menu item can't run it the way

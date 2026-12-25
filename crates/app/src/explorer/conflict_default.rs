@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Plugin patch (arke-conflict-default): what a copy or move does when a name is already taken
 //! in the destination, without asking each time.
 //!

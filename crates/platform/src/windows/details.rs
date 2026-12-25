@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A file's full details, as File Explorer's Properties > Details tab lists them: every
 //! field of `PKEY_PropList_FullDetails` the property system has a value for, grouped by its
 //! headings and formatted for display, read-only.

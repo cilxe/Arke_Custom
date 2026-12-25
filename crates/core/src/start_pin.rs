@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The per-user registration behind "Pin to Start" (`arke_start_pin::protocol` has the whole
 //! exchange): three keys under `HKCU\Software\Classes`, nothing machine-wide, no administrator.
 //!
