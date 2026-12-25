@@ -29,7 +29,10 @@ pub(crate) fn learn_warmed_menu(kind: &str, item: &Path, menu: ShellMenu, blocke
         _ => MenuKind::File,
     };
     let entries = without_blocked(menu.entries, blocked);
-    let entries: Vec<MenuEntry> = without_duplicates(entries, &ours.built(), &[])
+    // No settings on this thread: Pin to Start counts as offered wherever it can run (its
+    // setting defaults on), so a warmed menu learns the shell's pin row like a right click.
+    let entries: Vec<MenuEntry> =
+        without_duplicates(entries, &ours.built(), &[], crate::start_pin::available())
         .into_iter()
         .map(|entry| MenuEntry::from_shell_in(entry, &[], None))
         .collect();
