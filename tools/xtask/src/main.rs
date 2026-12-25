@@ -635,7 +635,7 @@ added features. Everything else is upstream Arke. This is not an official releas
    server locations (SFTP/WebDAV) are colored by server name on both platforms.
 3. **Pin to Start** (Windows only) — the context menu's *Pin to Start* / *Unpin from Start*
    really pin, run through File Explorer the way Windows requires (HKCU bridge, no
-   administrator, **P** access key, registered at startup). Upstream's "Add to Start menu"
+   administrator, **P** access key, registered at startup). Upstream's \"Add to Start menu\"
    row is hidden in this build.
 4. **Properties details** — a read-only *Details* card (the system's property groups on
    Windows), right-click any field to copy it; a shortcut's target is editable in place as a
