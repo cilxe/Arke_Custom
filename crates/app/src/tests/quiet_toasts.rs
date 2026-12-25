@@ -246,3 +246,47 @@ fn copying_to_the_clipboard_shows_no_toast(cx: &mut TestAppContext) {
     assert!(!notice_toast(cx));
     view.update(cx, |v, _| assert_eq!(v.notice.text, None));
 }
+
+/// An error with nothing to act on (pasting with no files on the clipboard) closes itself;
+/// one offering an action stays until dismissed.
+#[gpui::test]
+fn an_error_with_no_action_closes_itself(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\qe", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\qe");
+    wait_until(cx, &view, "load", loaded(r"C:\qe"));
+
+    view.update(cx, |v, cx| {
+        v.error = Some("Paste failed: There are no files on the clipboard".to_owned());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("toast-error-text").is_some(),
+        "the error is drawn"
+    );
+    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.run_until_parked();
+    view.update(cx, |v, _| assert!(v.error.is_some(), "still up before the mark"));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    view.update(cx, |v, _| assert_eq!(v.error, None, "closed itself"));
+    assert!(cx.debug_bounds("toast-error-text").is_none());
+
+    // With an action to offer, it stays.
+    view.update(cx, |v, cx| {
+        v.error = Some("Couldn't open a.txt".to_owned());
+        v.error_action = Some(crate::explorer::ErrorAction::OpenDefault(PathBuf::from(
+            r"C:\qe\a.txt",
+        )));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    view.update(cx, |v, _| {
+        assert_eq!(v.error.as_deref(), Some("Couldn't open a.txt"));
+    });
+    assert!(cx.debug_bounds("toast-error-text").is_some());
+}

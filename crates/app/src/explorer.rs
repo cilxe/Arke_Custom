@@ -1341,6 +1341,8 @@ pub(crate) struct Explorer {
     pub(crate) error_failures: Option<(String, crate::shell::FailureList)>,
     /// The error toast's buttons for the keyboard (`view/toasts.rs`, #795).
     error_keys: view::toasts::ErrorKeys,
+    /// The error toast's auto-close timer (`view/toasts.rs`).
+    error_toast: view::toasts::ErrorToast,
     /// The buttons of the page shown when a folder can't be opened, for the keyboard
     /// (`view/list.rs`, #795): Retry or Sign in (or Get access), Up, Edit path, and Retry beside
     /// Get access (#1085).
@@ -1752,6 +1754,7 @@ impl Explorer {
             error_action: None,
             error_failures: None,
             error_keys: view::toasts::ErrorKeys::new(cx),
+            error_toast: view::toasts::ErrorToast::new(),
             failed_keys: std::array::from_fn(|_| cx.focus_handle()),
             showing_cached: false,
             retry_token: 0,

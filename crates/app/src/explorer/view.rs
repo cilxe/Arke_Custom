@@ -281,6 +281,7 @@ impl Explorer {
         self.poll_properties_ask(window, cx);
         self.poll_conflict_ask(window, cx);
         self.schedule_notice_dismiss(cx);
+        self.schedule_error_dismiss(cx);
         self.sync_preview(cx);
         self.sync_video(window, cx);
         self.sync_levels(window);

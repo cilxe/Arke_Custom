@@ -25,6 +25,9 @@ use crate::theme;
 const NOTICE_TTL: Duration = Duration::from_secs(5);
 /// A notice with Undo stays longer, so there's time to reach the button.
 const NOTICE_UNDO_TTL: Duration = Duration::from_secs(10);
+/// An error with nothing to do about it (no Retry, Sign in or failure list) closes itself
+/// after this long, like a notice; one that offers an action stays until dismissed.
+const ERROR_TTL: Duration = Duration::from_secs(10);
 /// Delay keys of the progress toasts (see [`ToastDelays`]).
 const OPS_TOAST: &str = "ops";
 const EXTRACT_TOAST: &str = "extract";
@@ -102,7 +105,8 @@ struct ToastKeys {
 }
 
 impl Explorer {
-    /// Regular toasts close after a while; errors and progress don't.
+    /// Regular toasts close after a while; progress doesn't, and neither does an error that
+    /// offers an action (see [`Explorer::schedule_error_dismiss`]).
     ///
     /// The countdown waits while the pointer is on the toast and starts over when it leaves.
     /// A finished (or abandoned) countdown is forgotten, so the same text shown again later (a
@@ -156,6 +160,53 @@ impl Explorer {
             });
         });
         self.notice.toast.timer = Some((id, task));
+    }
+
+    /// An error toast with nothing to act on closes itself after [`ERROR_TTL`], so a failure
+    /// that needs no decision (pasting with no files on the clipboard) doesn't sit there until
+    /// dismissed. One offering Retry, Sign in or the failure list stays, as does one the
+    /// pointer is on; the countdown starts over when the pointer leaves.
+    pub(super) fn schedule_error_dismiss(&mut self, cx: &mut Context<Self>) {
+        let actionable = self.error_action.is_some()
+            || self
+                .error_failures
+                .as_ref()
+                .is_some_and(|(text, _)| Some(text) == self.error.as_ref());
+        let Some(error) = self.error.clone().filter(|_| !actionable) else {
+            self.error_toast.timer = None;
+            self.error_toast.hovered = false;
+            return;
+        };
+        if self.error_toast.hovered {
+            self.error_toast.timer = None;
+            return;
+        }
+        // The same error still counting down: let it. One set again with the same words is a
+        // new string and counts down from the start (as notices do, #887).
+        let id = Self::notice_id(self.error.as_ref());
+        if self
+            .error_toast
+            .timer
+            .as_ref()
+            .is_some_and(|(shown_id, _)| *shown_id == id)
+        {
+            return;
+        }
+        let shown = error.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ERROR_TTL).await;
+            let _ = this.update(cx, |this, cx| {
+                // This task is finished: let go of it without cancelling it from inside.
+                if let Some((_, done)) = this.error_toast.timer.take() {
+                    done.detach();
+                }
+                if this.error.as_deref() == Some(shown.as_str()) && this.error_action.is_none() {
+                    this.error = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.error_toast.timer = Some((id, task));
     }
 
     /// Which notice `text` is: where its string lives. Every notice is set as a new `String`
@@ -465,7 +516,9 @@ impl Explorer {
             if let Some(list) = failures.filter(|list| list.open) {
                 toasts.push(failure_list_card(&list.lines));
             }
-            // Errors stay until dismissed (or the folder changes), so they can always be closed.
+            // An error offering an action stays until dismissed (or the folder changes); one
+            // with nothing to act on closes itself (see `schedule_error_dismiss`). Either can
+            // always be closed by hand.
             let close: Listener = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.error = None;
                 this.error_action = None;
@@ -476,8 +529,16 @@ impl Explorer {
                 about: error.clone(),
             };
             toasts.push(
-                // The keys of the toast's buttons (see `ErrorKeys`).
+                // The keys of the toast's buttons (see `ErrorKeys`). The countdown to close
+                // waits while the pointer is on the toast (see `schedule_error_dismiss`).
                 div()
+                    .id("toast-error-hover")
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if this.error_toast.hovered != *hovered {
+                            this.error_toast.hovered = *hovered;
+                            cx.notify();
+                        }
+                    }))
                     .key_context(TOAST_CONTEXT)
                     .on_action(cx.listener(|this, _: &ToastNext, window, cx| {
                         this.step_error_toast(true, window, cx);
@@ -1320,6 +1381,24 @@ impl NoticeToast {
             hovered: false,
             shown: None,
             closing: None,
+        }
+    }
+}
+
+/// The error toast's own state: the timer that closes an error with nothing to act on.
+/// Only this module changes it.
+pub(crate) struct ErrorToast {
+    /// The error counting down to close (`Explorer::notice_id`), and its timer.
+    timer: Option<(usize, gpui::Task<()>)>,
+    /// The pointer is on the toast: the countdown waits.
+    hovered: bool,
+}
+
+impl ErrorToast {
+    pub(in crate::explorer) const fn new() -> Self {
+        Self {
+            timer: None,
+            hovered: false,
         }
     }
 }
