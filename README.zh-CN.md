@@ -15,7 +15,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 <h2 align="center">✨ Arke_Custom 自定义版新增功能</h2>
 
 > [!IMPORTANT]
-> **Arke_Custom** 是基于官方 [Arke](https://github.com/Koimsurai/Arke) **v0.14.2** 的自定义版，
+> **Arke_Custom** 是基于官方 [Arke](https://github.com/Koimsurai/Arke) **v0.15.0** 的自定义版，
 > 在原版基础上新增六处功能：
 >
 > 1. **同名冲突处理** —— 设置 › 文件操作 › 复制和移动 › **同名冲突处理**：可选
@@ -271,5 +271,7 @@ Arke_Custom 是播客 [Windows Weekly 第 1013 期](https://twit.tv/shows/window
 ## 许可证
 
 [AGPL-3.0](LICENSE)。第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，依赖项的许可证文本见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+你可以 fork 并修改 Arke。公开发布修改版时，请保留版权声明、注明是修改版，并换上自己的名称和标志：见 [NOTICE](NOTICE) 和 [TRADEMARK.md](TRADEMARK.md)。
 
 Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

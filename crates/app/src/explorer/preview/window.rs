@@ -517,6 +517,10 @@ fn route_read(pane: &mut PreviewPane, event: AppEvent, cx: &mut Context<PreviewP
         AppEvent::PreviewVersion { generation, info } => {
             pane.handle_preview_version(generation, info, cx);
         }
+        AppEvent::PreviewProgram {
+            generation,
+            program,
+        } => pane.handle_preview_program(generation, program, cx),
         AppEvent::PreviewImages { generation, images } => {
             pane.handle_preview_images(generation, images, cx);
         }
