@@ -1007,6 +1007,12 @@ pub(crate) struct Settings {
     pub(crate) density: Density,
     /// Preview pane on the right.
     pub(crate) preview_pane: bool,
+    /// Quick Look leaves the main window's top bar uncovered, so the window can be
+    /// dragged (with the preview) while Space preview is open (custom feature).
+    pub(crate) quick_look_drag_title: bool,
+    /// Quick Look can pop out into its own preview window; further Space previews
+    /// become tabs there while it is open (custom feature).
+    pub(crate) quick_look_window: bool,
     /// External preview program: Space hands the item to this command line instead of opening
     /// Arke's Quick Look (`external.rs`). Empty: off. Before 0.10 `space_quicklook` (see
     /// `legacy_tools::migrate`).
@@ -1403,6 +1409,8 @@ impl Default for Settings {
             last_tab: LastTabAction::default(),
             density: Density::default(),
             preview_pane: false,
+            quick_look_drag_title: true,
+            quick_look_window: true,
             external_preview: String::new(),
             external_preview_switch: String::new(),
             search_default: crate::explorer::scope::Scope::default(),

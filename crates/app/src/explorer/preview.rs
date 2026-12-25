@@ -77,6 +77,7 @@ mod quick_look;
 mod select;
 mod text;
 mod video;
+mod window;
 mod zoom;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -516,9 +517,19 @@ impl Explorer {
     }
 
     /// What the preview draws from this pane's state.
-    fn preview_props(&self) -> PreviewProps {
+    fn preview_props(&self, cx: &gpui::App) -> PreviewProps {
         PreviewProps {
             look_open: self.quick_look.open,
+            look_top: if crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .quick_look_drag_title
+            {
+                theme::h_bar()
+            } else {
+                px(0.)
+            },
+            in_window: false,
             look_leaving: self
                 .quick_look
                 .closing
@@ -539,7 +550,7 @@ impl Explorer {
     /// Hands the preview this pane's state; it redraws only if that changed. The item's icon is
     /// asked for while drawing ([`Self::sync_preview`]): here the one handed over last stays.
     pub(super) fn push_preview_props(&mut self, cx: &mut Context<Self>) {
-        let mut props = self.preview_props();
+        let mut props = self.preview_props(cx);
         props.icon = self.preview.read(cx).props.icon.clone();
         self.preview.update(cx, |p, cx| p.set_props(props, cx));
     }
@@ -600,7 +611,7 @@ impl Explorer {
     /// Called on every render: when the preview is open and the cursor moved to another item,
     /// the preview reads it.
     pub(super) fn sync_preview(&mut self, cx: &mut Context<Self>) {
-        let mut props = self.preview_props();
+        let mut props = self.preview_props(cx);
         // Asked of the media cache while drawing, with the list's own pictures.
         props.icon = self.preview_icon(cx);
         self.preview.update(cx, |p, cx| p.set_props(props, cx));
@@ -667,6 +678,13 @@ impl Explorer {
             }
             PreviewEvent::Step { forward } => self.look_step(*forward, cx),
             PreviewEvent::CloseLook => self.close_quick_look(cx),
+            PreviewEvent::PopOut => {
+                if let Some((path, entry)) = self.item_target(true)
+                    && window::open_or_add(self.services.clone(), path, entry, cx)
+                {
+                    self.close_quick_look(cx);
+                }
+            }
             PreviewEvent::Pressed => self.pressed_preview(window, cx),
             PreviewEvent::SplitMoved => Self::save_preview_split(cx),
             PreviewEvent::TextMenu { position } => {
@@ -824,6 +842,19 @@ impl Explorer {
     /// (`external.rs`). When neither works (exe gone, a pipe that isn't there and no fallback, a
     /// setting it can't read), Arke's Quick Look opens instead.
     pub(super) fn space_preview(&mut self, cx: &mut Context<Self>) {
+        // The standalone preview window is open: Space adds a tab there instead
+        // of opening the in-window card (custom feature).
+        if !self.quick_look.open
+            && crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .quick_look_window
+            && window::is_open(cx)
+            && let Some((path, entry)) = self.item_target(true)
+            && window::open_or_add(self.services.clone(), path, entry, cx)
+        {
+            return;
+        }
         let program = crate::external::Preview::parse(
             &crate::settings::SettingsStore::global(cx)
                 .read(cx)

@@ -825,6 +825,24 @@ pub(super) static ROWS: &[Row] = &[
     )
     .holds(on_off!(preview_pane)),
     Row::new(
+        (P::Browsing, G::Clicking, 81),
+        "quick-look-drag-title",
+        "settings.quick_look_drag_title",
+        files::quick_look_drag_title,
+    )
+    .sub()
+    .words(&["quick look", "space", "drag", "title bar"])
+    .holds(on_off!(quick_look_drag_title)),
+    Row::new(
+        (P::Browsing, G::Clicking, 82),
+        "quick-look-window",
+        "settings.quick_look_window",
+        files::quick_look_window,
+    )
+    .sub()
+    .words(&["quick look", "space", "window", "tabs"])
+    .holds(on_off!(quick_look_window)),
+    Row::new(
         (P::Browsing, G::ViewSort, 10),
         "default-view",
         "settings.default_view",

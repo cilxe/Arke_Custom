@@ -209,6 +209,20 @@ on_off_row!(
     "preview",
     preview_pane
 );
+on_off_line!(
+    quick_look_drag_title,
+    t!("settings.quick_look_drag_title"),
+    Some(t!("settings.quick_look_drag_title_desc")),
+    "quick-look-drag-title",
+    quick_look_drag_title
+);
+on_off_line!(
+    quick_look_window,
+    t!("settings.quick_look_window"),
+    Some(t!("settings.quick_look_window_desc")),
+    "quick-look-window",
+    quick_look_window
+);
 
 // File operations › Copy and move.
 

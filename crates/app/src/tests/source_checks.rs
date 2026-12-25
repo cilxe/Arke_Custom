@@ -1705,6 +1705,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "the folder listed for a window being opened, until its pane takes it; never drawn",
     ),
     (
+        "explorer/preview/window.rs OpenWindow",
+        "the standalone preview window's handle, read when Space or pop-out asks; never drawn",
+    ),
+    (
         "file_icons.rs Drawn",
         "type icons already drawn, filled in as a view draws; the same look always gives the \
          same picture",

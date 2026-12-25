@@ -71,7 +71,11 @@ impl PreviewPane {
                 .into_any_element(),
             );
         }
-        let size = look_card(viewport);
+        // The top bar stays uncovered when the setting is on, so the main window can
+        // still be dragged by it (the card, being in the same window, follows).
+        let top = self.props.look_top.min(viewport.height);
+        let area = gpui::size(viewport.width, (viewport.height - top).max(px(1.)));
+        let size = look_card(area);
         // What the title bar says (type, size, pages...), read after the name.
         let meta = crate::a11y::active().then(|| self.look_meta(preview));
         // Moved to another item with the arrows: a screen reader reads the card's new name, but
@@ -127,15 +131,15 @@ impl PreviewPane {
             // Dismissed: veil and card fade out together. The veil lets clicks through to the list
             // at once; only the card is covered.
             let veil = div()
-                .w(viewport.width)
-                .h(viewport.height)
+                .w(area.width)
+                .h(area.height)
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(theme::scrim_strong())
                 .child(crate::motion::inert(card));
             return Some(
-                deferred(anchored().position(point(px(0.), px(0.))).child(
+                deferred(anchored().position(point(px(0.), top)).child(
                     gpui::AnimationExt::with_animation(veil, id, crate::motion::exit(), |el, t| {
                         crate::motion::slide_out(el, t, 0., 0.)
                     }),
@@ -144,21 +148,22 @@ impl PreviewPane {
                 .into_any_element(),
             );
         }
-        // Where the card sits, in the middle of the window.
+        // Where the card sits, in the middle of the area under the top bar.
         let card_at = Bounds::new(
             point(
-                (viewport.width - size.width) / 2.,
-                (viewport.height - size.height) / 2.,
+                (area.width - size.width) / 2.,
+                top + (area.height - size.height) / 2.,
             ),
             size,
         );
-        // The veil covers the whole window (sidebar and title bar too) and occludes everything
-        // under it, so neither the wheel nor clicks reach the list behind.
+        // The veil covers the window under the top bar and occludes everything under it,
+        // so neither the wheel nor clicks reach the list behind; the top bar itself
+        // stays live for dragging the window (and its buttons) when `look_top` is set.
         let veil = div()
             .id("quick-look-veil")
             .occlude()
-            .w(viewport.width)
-            .h(viewport.height)
+            .w(area.width)
+            .h(area.height)
             .flex()
             .items_center()
             .justify_center()
@@ -189,12 +194,50 @@ impl PreviewPane {
         Some(
             deferred(
                 anchored()
-                    .position(point(px(0.), px(0.)))
+                    .position(point(px(0.), top))
                     .child(crate::motion::appear(veil, "quick-look-veil", 0., 0.)),
             )
             .with_priority(2)
             .into_any_element(),
         )
+    }
+
+    /// The standalone preview window's tab content: Quick Look's header, stage and
+    /// footer filling the window, with no veil or card around them.
+    pub(in crate::explorer) fn render_look_window(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(preview) = self.preview.as_ref() else {
+            return div().size_full().into_any_element();
+        };
+        if self.video_fullscreen()
+            && let Some(player) = self.video_player(preview, cx)
+        {
+            return div()
+                .id("ql-video-full")
+                .occlude()
+                .size_full()
+                .bg(theme::video_stage())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(player)
+                .into_any_element();
+        }
+        div()
+            .id("quick-look-window")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::overlay())
+            .overflow_hidden()
+            .ui_font()
+            .text_size(theme::fs_14())
+            .text_color(theme::text())
+            .child(self.quick_look_header(preview, cx))
+            .child(self.quick_look_middle(preview, window, cx))
+            .child(self.quick_look_footer(preview, window.viewport_size().width, cx))
+            .into_any_element()
     }
 
     /// Between Quick Look's bars: the stage, all of the card's width (the preview is what Quick
@@ -527,6 +570,25 @@ impl PreviewPane {
                             }),
                         ))
                     })
+                    .when(
+                        !self.props.in_window
+                            && crate::settings::SettingsStore::global(cx)
+                                .read(cx)
+                                .settings
+                                .quick_look_window,
+                        |d| {
+                            d.child(super::super::ghost_button(
+                                "ql-pop-out",
+                                crate::assets::Icon::External,
+                                true,
+                                t!("preview.open_in_window"),
+                                cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    cx.emit(PreviewEvent::PopOut);
+                                    cx.stop_propagation();
+                                }),
+                            ))
+                        },
+                    )
                     .child(
                         div()
                             .w(px(1.))
@@ -666,14 +728,16 @@ impl PreviewPane {
                     .child(hint(&["Esc"], t!("toast.close").into_owned()))
             })
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_2())
-                    .child(super::super::view::buttons::ghost_button_turned(
-                        "ql-prev-item",
+            // In the standalone window there is no list to step through.
+            .when(!self.props.in_window, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(theme::s_2())
+                        .child(super::super::view::buttons::ghost_button_turned(
+                            "ql-prev-item",
                         crate::assets::Icon::ChevronRight,
                         up,
                         index.is_some_and(|i| i > 0),
@@ -710,7 +774,8 @@ impl PreviewPane {
                             }),
                         ),
                     )),
-            )
+                )
+            })
     }
 
     /// Ctrl+Shift+Enter while Quick Look is open on a file: the app chooser, as its Open with

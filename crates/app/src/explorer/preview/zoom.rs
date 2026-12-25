@@ -12,6 +12,7 @@ use super::super::{AppEvent, spawn_thread};
 use super::pane::PreviewPane;
 use super::quick_look::{look_stage, pdf_pad, pdf_pad_bottom};
 use super::{IMAGE_SIDE, PageTurn, Preview, PreviewBody};
+use crate::theme;
 
 /// Quick Look zoom: fit to window by default; the wheel zooms around the pointer, a click toggles
 /// actual size (one image pixel per screen pixel), and a drag pans. Everything else (text,
@@ -602,7 +603,18 @@ impl PreviewPane {
     /// Quick Look's image area: the stage between the title and bottom bars. Computed from the
     /// window rather than measured, so the first frame and the PDF render size already match.
     pub(super) fn look_area(&self) -> gpui::Size<Pixels> {
-        look_stage(self.props.screen.0)
+        let screen = self.props.screen.0;
+        if self.props.in_window {
+            // The tab fills the window: the stage is what the bars leave.
+            return gpui::size(
+                screen.width,
+                (screen.height - theme::h_bar() - theme::h_ctx() - px(2.)).max(px(1.)),
+            );
+        }
+        look_stage(gpui::size(
+            screen.width,
+            (screen.height - self.props.look_top).max(px(1.)),
+        ))
     }
 
     /// Box a PDF page fits in on the stage (inside the room around it).

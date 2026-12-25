@@ -43,6 +43,12 @@ use crate::theme;
 pub(crate) struct PreviewProps {
     /// Quick Look is open.
     pub(crate) look_open: bool,
+    /// Height at the window's top Quick Look leaves uncovered (the draggable title
+    /// bar), when that setting is on; zero covers the whole window as before.
+    pub(crate) look_top: Pixels,
+    /// Drawn in the standalone preview window (a tab there), not over a pane:
+    /// no veil, no pop-out button, no list position in the footer.
+    pub(crate) in_window: bool,
     /// Quick Look was dismissed and fades out: the animation id of its ghost.
     pub(crate) look_leaving: Option<gpui::ElementId>,
     /// The window's size and scale factor.
@@ -128,6 +134,8 @@ pub(crate) enum PreviewEvent {
     Step { forward: bool },
     /// Quick Look's Close, or a click on the veil around it.
     CloseLook,
+    /// Pop Quick Look out into the standalone preview window (a tab there).
+    PopOut,
     /// A press on the boundary under the preview's frame, which goes no further: what a press
     /// anywhere in the preview does (it leaves the path and filter boxes, and in split view the
     /// side becomes the active one).
