@@ -109,6 +109,13 @@ impl Follower {
                     self.tell(Went::Deleted(without(paths, &failed)));
                 }
             }
+            // A multi-step undo (a replace that recycled the original first): each step's
+            // tags follow it, in the order the steps were carried out.
+            Undo::Then(steps) => {
+                for step in steps {
+                    self.undone(step, result);
+                }
+            }
         }
     }
 }

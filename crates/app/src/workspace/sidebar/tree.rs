@@ -611,11 +611,11 @@ impl Sidebar {
                 .child(match icon {
                     // A drive's row carries its drive color, the tabs' legend
                     // (plugin patch arke-drive-colors).
-                    TreeIcon::Place(Icon::Drive) => crate::assets::drive_icon(
+                    TreeIcon::Place(Icon::Drive) => crate::assets::place_visual(
+                        path,
                         Icon::Drive,
                         theme::icon(),
                         drive_tint.map_or(theme::text_muted(), |tint| tint.base()),
-                        path,
                     ),
                     TreeIcon::Place(Icon::NetDrive) => crate::assets::place_visual(
                         path,

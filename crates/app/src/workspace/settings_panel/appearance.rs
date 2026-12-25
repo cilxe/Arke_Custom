@@ -395,7 +395,7 @@ fn drive_color_editor(p: &Page<'_>, key: &str, cx: &mut Context<SettingsPanel>) 
                         s.drive_color_custom.insert(key, code);
                     });
                 });
-            swatch_ring(selected, dot.into_any_element()).into_any_element()
+            crate::components::swatch_ring(selected, dot.into_any_element()).into_any_element()
         })
         .collect();
     let code = crate::components::field(&p.panel.drive_input, p.window, cx)

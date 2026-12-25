@@ -870,7 +870,7 @@ impl PreviewPane {
     /// A PE file's version rows on their own, in [`pane_info`](Self::pane_info)'s style, for
     /// Quick Look's empty stage (the pane lists them among the other details instead).
     /// `None` until the read lands, and for a file without version information.
-    pub(super) fn version_block(&self, raised: bool) -> Option<AnyElement> {
+    pub(super) fn version_block(&self, raised: bool, window: &Window) -> Option<AnyElement> {
         let rows = self.version_shown()?.rows();
         if rows.is_empty() {
             return None;
@@ -880,7 +880,15 @@ impl PreviewPane {
         } else {
             theme::text_subtle()
         };
-        let label_w = detail_label_w(rows.iter().map(|(key, _)| key.as_str()));
+        let width = |text: &str| {
+            super::super::details::text_width(
+                window,
+                text,
+                theme::fs_12(),
+                gpui::FontWeight::NORMAL,
+            )
+        };
+        let label_w = detail_label_w(rows.iter().map(|(key, _)| key.as_str()), width);
         Some(
             div()
                 .flex()

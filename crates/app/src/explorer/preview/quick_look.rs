@@ -1067,7 +1067,7 @@ impl PreviewPane {
                 }
                 // A PE file's version information under the icon, as the pane lists it among
                 // its details; the stage has no details list of its own.
-                if let Some(version) = self.version_block(true) {
+                if let Some(version) = self.version_block(true, window) {
                     return div()
                         .size_full()
                         .flex()
