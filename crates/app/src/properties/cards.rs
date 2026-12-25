@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The cards (General and Times in the two columns; a shortcut's target, Attributes, where
 //! the space goes and Details as full-width bands under them) and the rows and controls
 //! they are built from.
@@ -396,6 +400,12 @@ impl Properties {
                 rows.push(problem_text("props-app-error", e));
             }
         }
+        if let Some(row) = self.sharing_row(cx) {
+            rows.push(row);
+            if let Some(e) = self.share_error.as_ref() {
+                rows.push(problem_text("props-share-error", e));
+            }
+        }
         // A shortcut's target is not here: it is a full-width band under the columns
         // (`shortcut_target_card`), so a long path has the whole window's width.
         // A symbolic link's or junction's target is here too, not only behind "Windows
@@ -646,6 +656,32 @@ impl Properties {
             )
             .copyable(label, shown, cx),
         )
+    }
+
+    /// A folder of this computer's: whether it is shared on the network, and Windows' window for
+    /// choosing with whom (#2141).
+    fn sharing_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
+        let shared = self.loaded.as_ref().and_then(|l| l.shared)?;
+        let text = if shared {
+            t!("props.shared")
+        } else {
+            t!("props.not_shared")
+        };
+        Some(field(
+            t!("props.network_sharing").into_owned(),
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .child(text_value("props-shared", text.into_owned()))
+                .child(button(
+                    "props-share",
+                    t!("props.share"),
+                    cx.listener(|this, _: &ClickEvent, window, _| this.share_on_network(window)),
+                ))
+                .into_any_element(),
+            ROW_H + 4.,
+        ))
     }
 
     pub(super) fn time_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
