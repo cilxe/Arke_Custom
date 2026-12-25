@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::Entry;
+use arke_ui::chrome::ChromeExt;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
     Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea,
@@ -50,7 +51,7 @@ pub(in crate::explorer) fn open_or_add(
 ) -> bool {
     if let Some((weak, handle)) = open_window(cx) {
         let added = weak
-            .update(cx, |this, cx| this.add_tab(path, entry, cx))
+            .update(cx, |this, cx| this.add_tab(path.clone(), entry.clone(), cx))
             .is_ok();
         if added {
             let _ = handle.update(cx, |_, window, _| window.activate_window());

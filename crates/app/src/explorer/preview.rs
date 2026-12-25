@@ -517,7 +517,7 @@ impl Explorer {
     }
 
     /// What the preview draws from this pane's state.
-    fn preview_props(&self, cx: &gpui::App) -> PreviewProps {
+    fn preview_props(&self, cx: &mut gpui::App) -> PreviewProps {
         PreviewProps {
             look_open: self.quick_look.open,
             look_top: if crate::settings::SettingsStore::global(cx)
