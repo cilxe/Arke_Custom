@@ -1296,6 +1296,10 @@ pub(crate) struct Settings {
     /// Explorer (`start_pin.rs`). On by default; turning it off hides the item and undoes the
     /// per-user registration made for it.
     pub(crate) start_pin_enabled: bool,
+    /// Arke_Custom: started as administrator, keep those rights in a standalone window until
+    /// it closes (never resident), instead of handing over to the resident Arke or starting
+    /// again unelevated. On by default; Windows only in effect.
+    pub(crate) admin_launch_keeps_elevation: bool,
     /// One window: folders from other programs (#11), Win+E and Arke started again open as a tab
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
@@ -1624,6 +1628,7 @@ impl Default for Settings {
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             start_pin_enabled: true,
+            admin_launch_keeps_elevation: true,
             single_window: true,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
@@ -2677,6 +2682,15 @@ pub(crate) fn redirection_guard_by_policy() -> bool {
     file_switch("redirection_guard_by_policy")
 }
 
+/// `admin_launch_keeps_elevation`, read straight from the settings file like
+/// [`home_opens_arke`]: startup decides with it before the settings are loaded. On when the
+/// file is missing, unreadable or has no such key (the setting's default).
+pub(crate) fn admin_launch_keeps_elevation() -> bool {
+    default_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .is_none_or(|bytes| switch_or(&bytes, "admin_launch_keeps_elevation", true))
+}
+
 /// One on/off setting from the settings file, without loading the rest. Off when the file is
 /// missing or unreadable.
 fn file_switch(key: &str) -> bool {
@@ -2686,11 +2700,15 @@ fn file_switch(key: &str) -> bool {
 }
 
 fn switch(bytes: &[u8], key: &str) -> bool {
+    switch_or(bytes, key, false)
+}
+
+fn switch_or(bytes: &[u8], key: &str, fallback: bool) -> bool {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|v| v.get(key).and_then(serde_json::Value::as_bool))
-        .unwrap_or(false)
+        .unwrap_or(fallback)
 }
 
 /// The settings in the file at `path`; `None` when it is missing or can't be read. Not for the UI

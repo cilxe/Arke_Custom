@@ -605,14 +605,21 @@ impl Workspace {
                     || self.welcome_open()
             })
             .map(|(title, _)| title);
+        // Arke_Custom: an administrator window says so in the title too, not only by the
+        // shield in the title row, so the taskbar tells it from the normal Arke.
+        let admin = if cx.has_global::<crate::explorer::AdminAlone>() {
+            format!(" {}", rust_i18n::t!("title.admin_suffix"))
+        } else {
+            String::new()
+        };
         if let Some(page) = page {
-            return format!("{page} - Arke");
+            return format!("{page} - Arke{admin}");
         }
         let explorer = view.read(cx);
         if explorer.display_path().is_some() || explorer.shows_shelf() {
-            format!("{} - Arke", explorer.tab_title())
+            format!("{} - Arke{admin}", explorer.tab_title())
         } else {
-            "Arke".into()
+            format!("Arke{admin}")
         }
     }
 

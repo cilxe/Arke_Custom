@@ -16,7 +16,7 @@ GPU-rendered, written in Rust, one small exe.</p>
 
 > [!IMPORTANT]
 > **Arke_Custom** is a custom build of the official [Arke](https://github.com/Koimsurai/Arke)
-> (based on upstream **v0.15.0**), adding six features:
+> (based on upstream **v0.15.0**), adding seven features:
 >
 > 1. **Name-conflict handling** — Settings › File operations › Copy and move › *On name conflict*:
 >    **Ask every time / Replace all / Keep both / Skip**, saved persistently, so pasting same-name
@@ -49,6 +49,11 @@ GPU-rendered, written in Rust, one small exe.</p>
 >    files; the main window title bar stays draggable during Space preview (the preview
 >    follows), and a preview can pop out into a standalone window where further Space
 >    previews open as tabs.
+> 7. **Keep administrator rights** (Windows only) — started as administrator, Arke opens its
+>    own window with those rights until it closes (title marked *(Administrator)*, never the
+>    resident process), so writing to protected folders there asks no more UAC prompts.
+>    Settings › Integration › *Keep administrator rights when started as administrator*
+>    (on by default) turns it off and restores handing over to the normal Arke.
 >
 > On Linux the conflict default, the Properties details (general + media groups) and the
 > pinned-tab jump apply, but trash-first replace (local files), drive colors and Pin to

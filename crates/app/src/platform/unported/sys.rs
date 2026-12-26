@@ -645,7 +645,7 @@ pub(crate) enum ElevationPlan {
 }
 
 /// The plan for this process: as usual, elevation isn't looked at here.
-pub(crate) fn elevation_plan() -> ElevationPlan {
+pub(crate) fn elevation_plan(_keep_admin: bool) -> ElevationPlan {
     ElevationPlan::Normal
 }
 

@@ -613,7 +613,7 @@ fn custom_notes(version: &str) -> String {
         "\
 ## Arke_Custom {version}
 
-A custom build of the official [Arke](https://github.com/Koimsurai/Arke) **v{base}**, with six
+A custom build of the official [Arke](https://github.com/Koimsurai/Arke) **v{base}**, with seven
 added features. Everything else is upstream Arke. This is not an official release.
 
 ### What's new vs. upstream
@@ -644,6 +644,10 @@ added features. Everything else is upstream Arke. This is not an official releas
 6. **Preview** — Quick Look and the side pane show PE version info; the main window title bar
    stays draggable during Space preview, and previews can pop out into a standalone window
    where further Space previews open as tabs.
+7. **Keep administrator rights** (Windows only) — started as administrator, Arke opens its
+   own window with those rights until it closes (never the resident process), so writing to
+   protected folders there asks no more UAC prompts. Settings › Integration › *Keep
+   administrator rights when started as administrator* (on by default) turns it off.
 
 ### Downloads
 
@@ -666,7 +670,7 @@ Arke update over this build or the custom features are lost.
 
 ## Arke_Custom {version}（中文说明）
 
-基于官方 [Arke](https://github.com/Koimsurai/Arke) **v{base}** 的自定义版，新增六处功能，其余与
+基于官方 [Arke](https://github.com/Koimsurai/Arke) **v{base}** 的自定义版，新增七处功能，其余与
 官方版一致。本版不是官方发布。
 
 1. **同名冲突处理**——设置 › 文件操作 › 复制和移动 › *同名冲突处理*：**每次询问**（默认）/
@@ -686,6 +690,9 @@ Arke update over this build or the custom features are lost.
 5. **固定标签页跳转**——可选开关（默认关），侧边栏点击同样生效。
 6. **预览**——空格 Quick Look 与侧边窗格显示 PE 版本信息；空格预览时主窗口标题栏可拖动；
    预览可弹出独立窗口，之后空格预览在该窗口建多标签。
+7. **管理员启动保持权限**（仅 Windows）——以管理员身份启动时打开独立窗口并保持权限直到
+   关闭（不成为常驻进程），在该窗口写受保护文件夹不再弹 UAC；设置 › 集成 ›
+   *以管理员身份启动时保持管理员权限*（默认开）可关闭。
 
 Windows 有 x64 / ARM64 安装包与便携版；Linux 有 x86_64 / aarch64 的 tarball（附
 `install.sh`）、`.deb`、`.rpm` 与 Arch 包。安装包与 Linux 包沿用官方 Arke 的应用标识，

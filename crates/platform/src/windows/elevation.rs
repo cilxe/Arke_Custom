@@ -58,6 +58,9 @@ pub enum Plan {
 /// Why [`Plan::Standalone`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
+    /// Started as administrator on purpose and the setting to keep it is on (Arke_Custom):
+    /// this window stays elevated until it closes, so file operations ask no more.
+    KeptAdmin,
     /// This is the copy the shell started, and it is elevated all the same.
     StillElevated,
     /// No desktop shell runs to start the copy (a shell replacement, a service session).
@@ -68,9 +71,17 @@ pub enum Why {
 
 /// The plan, from whether this process is `elevated`, whether it is the copy a relaunch started
 /// (`relaunched`) and the shell. A relaunched copy never relaunches again, so nothing loops.
-pub(crate) const fn decide(elevated: bool, relaunched: bool, shell: Shell) -> Plan {
+pub(crate) const fn decide(
+    elevated: bool,
+    relaunched: bool,
+    shell: Shell,
+    keep_admin: bool,
+) -> Plan {
     match (elevated, relaunched, shell) {
         (false, ..) | (true, _, Shell::Elevated) => Plan::Normal,
+        // Arke_Custom: an administrator start the user asked for keeps its rights in its own
+        // window (never resident), instead of handing over or starting again unelevated.
+        (true, false, _) if keep_admin => Plan::Standalone(Why::KeptAdmin),
         (true, true, _) => Plan::Standalone(Why::StillElevated),
         (true, false, Shell::Missing) => Plan::Standalone(Why::NoShell),
         (true, false, Shell::OtherUser) => Plan::Standalone(Why::OtherUser),
@@ -79,11 +90,16 @@ pub(crate) const fn decide(elevated: bool, relaunched: bool, shell: Shell) -> Pl
 }
 
 /// [`decide`] for this process; the shell is only looked at when this process is elevated.
-pub fn plan() -> Plan {
+pub fn plan(keep_admin: bool) -> Plan {
     if !is_elevated() {
         return Plan::Normal;
     }
-    let plan = decide(true, super::redirection_guard::relaunched(), shell());
+    let plan = decide(
+        true,
+        super::redirection_guard::relaunched(),
+        shell(),
+        keep_admin,
+    );
     if plan == Plan::Normal {
         log::info!("running as administrator like the desktop shell: starting as usual");
     }
@@ -109,6 +125,10 @@ pub fn start_unelevated(plan: Plan) -> bool {
                 false
             }
         },
+        Plan::Standalone(Why::KeptAdmin) => {
+            log::info!("started as administrator: keeping it in this window, without residency");
+            false
+        }
         Plan::Standalone(why) => {
             log::warn!(
                 "started as administrator and no standard copy can be started ({why:?}): running \
@@ -362,7 +382,7 @@ mod tests {
     #[test]
     fn another_accounts_start_is_not_handed_to_the_desktop() {
         assert_eq!(
-            decide(true, false, Shell::OtherUser),
+            decide(true, false, Shell::OtherUser, false),
             Plan::Standalone(Why::OtherUser)
         );
         // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
@@ -374,34 +394,53 @@ mod tests {
     fn a_standard_start_is_left_alone() {
         for relaunched in [false, true] {
             for shell in SHELLS {
-                assert_eq!(decide(false, relaunched, shell), Plan::Normal);
+                assert_eq!(decide(false, relaunched, shell, false), Plan::Normal);
             }
         }
     }
 
     #[test]
     fn an_elevated_start_relaunches_only_when_the_shell_gives_a_standard_copy() {
-        assert_eq!(decide(true, false, Shell::Standard), Plan::Relaunch);
+        assert_eq!(decide(true, false, Shell::Standard, false), Plan::Relaunch);
         assert_eq!(
-            decide(true, false, Shell::Missing),
+            decide(true, false, Shell::Missing, false),
             Plan::Standalone(Why::NoShell)
         );
         // The copy the shell started is elevated again: never a second relaunch.
         assert_eq!(
-            decide(true, true, Shell::Standard),
+            decide(true, true, Shell::Standard, false),
             Plan::Standalone(Why::StillElevated)
         );
         assert_eq!(
-            decide(true, true, Shell::Missing),
+            decide(true, true, Shell::Missing, false),
             Plan::Standalone(Why::StillElevated)
         );
+    }
+
+    /// Arke_Custom: with the keep-administrator setting on, an elevated start opens its own
+    /// elevated window instead of relaunching unelevated or handing over; a relaunched copy
+    /// and a wholly elevated session are unchanged.
+    #[test]
+    fn an_elevated_start_keeps_admin_when_asked() {
+        for shell in [Shell::Standard, Shell::Missing, Shell::OtherUser] {
+            assert_eq!(
+                decide(true, false, shell, true),
+                Plan::Standalone(Why::KeptAdmin)
+            );
+        }
+        assert_eq!(
+            decide(true, true, Shell::Standard, true),
+            Plan::Standalone(Why::StillElevated)
+        );
+        assert_eq!(decide(true, false, Shell::Elevated, true), Plan::Normal);
+        assert_eq!(decide(false, false, Shell::Standard, true), Plan::Normal);
     }
 
     /// UAC off or the built-in Administrator: the shell is elevated too, and that is the normal
     /// environment there.
     #[test]
     fn a_session_elevated_as_a_whole_starts_as_usual() {
-        assert_eq!(decide(true, false, Shell::Elevated), Plan::Normal);
-        assert_eq!(decide(true, true, Shell::Elevated), Plan::Normal);
+        assert_eq!(decide(true, false, Shell::Elevated, false), Plan::Normal);
+        assert_eq!(decide(true, true, Shell::Elevated, false), Plan::Normal);
     }
 }

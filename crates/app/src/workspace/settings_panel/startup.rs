@@ -306,6 +306,24 @@ pub(super) fn start_pin(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElem
     )
 }
 
+/// Arke_Custom: "Keep administrator rights when started as administrator": the elevated
+/// start opens its own window with those rights until it closes, instead of handing over to
+/// the resident Arke or starting again unelevated. Windows only in effect.
+pub(super) fn admin_launch(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Lock,
+        t!("settings.admin_launch"),
+        Some(t!("settings.admin_launch_desc")),
+        switch(
+            "admin-launch",
+            p.s.admin_launch_keeps_elevation,
+            |st| {
+                st.admin_launch_keeps_elevation = !st.admin_launch_keeps_elevation;
+            },
+        ),
+    )
+}
+
 /// The Start menu shortcut; not shown for an installed copy, whose installer made one.
 pub(super) fn start_menu(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     unless_portable(card(

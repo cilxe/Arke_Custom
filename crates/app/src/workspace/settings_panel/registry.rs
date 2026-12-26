@@ -1523,6 +1523,16 @@ pub(super) static ROWS: &[Row] = &[
     .when(|_| cfg!(windows))
     .holds(on_off!(start_pin_enabled)),
     Row::new(
+        (P::Integration, G::WindowsShell, 27),
+        "admin-launch",
+        "settings.admin_launch",
+        startup::admin_launch,
+    )
+    .words(&["administrator", "admin", "uac", "elevated"])
+    .windows()
+    .when(|_| cfg!(windows))
+    .holds(on_off!(admin_launch_keeps_elevation)),
+    Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
         startup::START_MENU_TITLE,

@@ -37,7 +37,10 @@ Arke doesn't elevate itself: it runs with normal rights, and even when something
 administrator it starts again with normal rights. A program running as administrator, and every shell
 extension it loads, can change anything on your PC, and a file manager is open all day. When an
 operation needs administrator rights (pasting into Program Files, say), Arke asks Windows (UAC) for
-that operation only, and it runs outside Arke.
+that operation only, and it runs outside Arke. (Arke_Custom exception: started as administrator
+on purpose, Arke keeps those rights in a standalone window until it closes — Settings ›
+Integration › *Keep administrator rights when started as administrator*, on by default; the
+resident Arke still never runs elevated.)
 
 ## Special support for a single program
 

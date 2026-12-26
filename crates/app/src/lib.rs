@@ -495,10 +495,18 @@ fn app_main(mut args: Args) {
     // again as the user through the desktop shell before anything else
     // (`platform/src/windows/elevation.rs`). Not when COM started this copy, for the same reason as
     // above (and COM doesn't start it elevated: its class is per user).
+    // Arke_Custom: started as administrator on purpose (not by COM, not in the background),
+    // keep those rights in a standalone window until it closes, so file operations there ask
+    // no more UAC prompts; the setting turns this off and restores the handing over above.
+    let keep_admin = !args.embedding
+        && !args.background
+        && !args.quit
+        && args.bench.is_none()
+        && settings::admin_launch_keeps_elevation();
     let admin = if args.embedding {
         platform::sys::ElevationPlan::Normal
     } else {
-        platform::sys::elevation_plan()
+        platform::sys::elevation_plan(keep_admin)
     };
     let elevated = admin != platform::sys::ElevationPlan::Normal;
     let relaunch_tried = elevated && !instance::resident_exists();
@@ -520,7 +528,7 @@ fn app_main(mut args: Args) {
             }
             None => return,
         }
-    } else if args.resident || args.quit {
+    } else if (args.resident || args.quit) && !elevated {
         let request = if args.quit {
             Request::Quit
         } else if let Some(text) = &args.search {
