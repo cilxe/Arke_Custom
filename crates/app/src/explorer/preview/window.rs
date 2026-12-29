@@ -20,8 +20,6 @@ use gpui::{
     Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea,
     WindowHandle, WindowOptions, div, prelude::*, px, size, svg,
 };
-use rust_i18n::t;
-
 use super::pane::{PreviewEvent, PreviewPane, PreviewProps};
 use super::{PageTurn, PreviewIcon};
 use crate::assets::Icon;
@@ -525,8 +523,13 @@ fn route_read(pane: &mut PreviewPane, event: AppEvent, cx: &mut Context<PreviewP
             generation,
             program,
         } => pane.handle_preview_program(generation, program, cx),
-        AppEvent::PreviewImages { generation, images } => {
-            pane.handle_preview_images(generation, images, cx);
+        AppEvent::PreviewPicture {
+            generation,
+            src,
+            image,
+        } => pane.handle_preview_picture(generation, src, image, cx),
+        AppEvent::PreviewMarkdown { generation, page } => {
+            pane.handle_preview_markdown(generation, page, cx);
         }
         AppEvent::ZoomImage { generation, image } => {
             pane.handle_zoom_image(generation, image, cx);
