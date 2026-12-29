@@ -13,8 +13,6 @@ use arke_core::EntryKind;
 use arke_core::takeover::Target;
 use gpui::{App, Context, Window};
 
-use rust_i18n::t;
-
 use super::hash::hash_file;
 use super::{CloseProperties, Counting, HashState, Msg, Properties, Tri};
 use crate::explorer::{Explorer, spawn_thread};

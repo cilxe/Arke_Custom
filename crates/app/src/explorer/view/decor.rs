@@ -4,8 +4,8 @@
 
 //! How an item looks, the same whatever view draws it.
 //!
-//! [`Explorer::decoration`] works one [`Decoration`] out from the item, the display settings and
-//! what the view looked up for the items on screen ([`Marks`], once a frame): the name as shown
+//! [`Decoration::of`] works one out from the item, its name as shown and
+//! what the view looked up for the items on screen ([`Marks`], once a frame): the name
 //! and the words a search found in it, the icon, the shortcut arrow and the default app's badge,
 //! the cloud state, what version control says of it and what other programs mark it with, its
 //! tags (drawn by `tag_marks.rs`), whether the item is dimmed as hidden or faded as cut or for the
@@ -33,7 +33,6 @@ use gpui::{
     AnyElement, App, Context, Div, ObjectFit, Pixels, RenderImage, SharedString, Stateful, div,
     img, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::super::Explorer;
 use super::super::cloud::States;
@@ -57,7 +56,7 @@ const FADED: f32 = 0.5;
 
 /// What a view looked up for the items it draws, once a frame, in the order it draws them.
 #[derive(Default)]
-pub(in crate::explorer) struct Marks {
+pub(crate) struct Marks {
     /// The folder is a server, and its items are its shares.
     pub(in crate::explorer) shares: bool,
     /// Their thumbnails and own icons, once loaded.
@@ -82,6 +81,23 @@ pub(in crate::explorer) struct Marks {
     pub(in crate::explorer) words: Option<NameWords>,
     /// What they show of tags ([`Explorer::tag_marks`]); empty when none does.
     pub(in crate::explorer) tags: Vec<ItemTags>,
+}
+
+impl Marks {
+    /// Those of a list whose items aren't in a folder: nothing says more of them than their
+    /// pictures, which of them are cut, and the words searched for.
+    pub(crate) fn plain(
+        images: Vec<Option<ItemPicture>>,
+        cut: Vec<bool>,
+        words: Option<NameWords>,
+    ) -> Self {
+        Self {
+            images,
+            cut,
+            words,
+            ..Self::default()
+        }
+    }
 }
 
 /// Where the items' cloud states come from.
@@ -139,7 +155,7 @@ enum ItemIcon {
     clippy::struct_excessive_bools,
     reason = "independent marks of one item, not a state machine"
 )]
-pub(in crate::explorer) struct Decoration {
+pub(crate) struct Decoration {
     /// The item, for the marks noted in tests.
     #[cfg(test)]
     item: Arc<str>,
@@ -230,8 +246,7 @@ impl Explorer {
         if !self.search.mode && !self.is_filtering() {
             return None;
         }
-        // The clock only shifts date ranges, which aren't in the names.
-        NameWords::of(&Query::parse(&self.query, Clock::default()).text)
+        searched_words(&self.query)
     }
 
     /// What the search hits `hits`, named by their path below `root`, are decorated by.
@@ -244,6 +259,10 @@ impl Explorer {
         // "Search in this folder" looks in another folder than the one shown, and a search of the
         // whole PC has no root: no hit of theirs was scanned.
         let here = self.current_path() == Some(root);
+        if here && self.in_cloud(root) {
+            let listed: Vec<Entry> = hits.iter().filter(|e| !is_nested(e)).cloned().collect();
+            self.cloud_rows_shown(&listed, 0..listed.len(), cx);
+        }
         Marks {
             images: self.hit_icons(root, hits, cx),
             targets: self.link_targets(Some(root), hits, 0..hits.len(), cx),
@@ -323,6 +342,64 @@ impl Explorer {
         entry: &Entry,
         marks: &Marks,
     ) -> Decoration {
+        Decoration::of(
+            k,
+            entry,
+            self.shown_name_of(entry),
+            marks,
+            self.drive_hue_of(entry),
+        )
+    }
+
+    /// The hue a folder among the items shown is drawn in, in the fuller drive-colors
+    /// mode: the drive of the folder shown, or of the hit itself where a search of the
+    /// whole PC names it by its whole path.
+    fn drive_hue_of(&self, entry: &Entry) -> Option<f32> {
+        if !self.display.drive_colors.folders() || !entry.is_dir_like() {
+            return None;
+        }
+        let custom = &self.display.drive_color_custom;
+        crate::drive_colors::resolve(Path::new(&*entry.name), custom)
+            .or_else(|| {
+                self.current_path()
+                    .and_then(|path| crate::drive_colors::resolve(path, custom))
+            })
+            .map(|tint| tint.hue)
+    }
+}
+
+/// The words of `query`, typed in a search box, as they are looked for in names.
+fn searched_words(query: &str) -> Option<NameWords> {
+    // The clock only shifts date ranges, which aren't in the names.
+    NameWords::of(&Query::parse(query, Clock::default()).text)
+}
+
+/// The bytes of `shown`, `entry`'s name as shown, that have `words`. They are looked for in the
+/// whole name, as the search did: a word may run into an extension that is hidden.
+fn found_in(words: &NameWords, entry: &Entry, shown: &str) -> Vec<Range<usize>> {
+    let whole = arke_core::tree::leaf(entry.shown_name());
+    if !whole.starts_with(shown) {
+        return words.find(shown);
+    }
+    words
+        .find(whole)
+        .into_iter()
+        .filter(|found| found.start < shown.len())
+        .map(|found| found.start..found.end.min(shown.len()))
+        .collect()
+}
+
+impl Decoration {
+    /// How `entry`, the `k`th item `marks` are of and shown as `name`, looks. `drive_hue`
+    /// is the fuller drive-colors mode's hue for it ([`Explorer::drive_hue_of`]); the
+    /// Recycle Bin's items have none.
+    pub(crate) fn of(
+        k: usize,
+        entry: &Entry,
+        name: SharedString,
+        marks: &Marks,
+        drive_hue: Option<f32>,
+    ) -> Self {
         let image = marks.images.get(k).cloned().flatten();
         let icon = match (image, marks.known.get(k).copied().flatten()) {
             _ if marks.shares => ItemIcon::Share,
@@ -342,12 +419,11 @@ impl Explorer {
                 .map_or(ItemIcon::Type, ItemIcon::Target),
         };
         let tags = marks.tags.get(k).cloned().unwrap_or_default();
-        let name = self.shown_name_of(entry);
         let found = marks
             .words
             .as_ref()
             .map_or_default(|words| found_in(words, entry, &name));
-        Decoration {
+        Self {
             #[cfg(test)]
             item: Arc::clone(&entry.name),
             name,
@@ -362,44 +438,12 @@ impl Explorer {
             locked: marks.locked.get(k).copied().unwrap_or(false),
             hidden: entry.dimmed(),
             cut: marks.cut.get(k).copied().unwrap_or(false),
-            drive_hue: self.drive_hue_of(entry),
+            drive_hue,
             whole: None,
             tags,
         }
     }
-    /// The hue a folder among the items shown is drawn in, in the fuller drive-colors
-    /// mode: the drive of the folder shown, or of the hit itself where a search of the
-    /// whole PC names it by its whole path.
-    fn drive_hue_of(&self, entry: &Entry) -> Option<f32> {
-        if !self.display.drive_colors.folders() || !entry.is_dir_like() {
-            return None;
-        }
-        let custom = &self.display.drive_color_custom;
-        crate::drive_colors::resolve(Path::new(&*entry.name), custom)
-            .or_else(|| {
-                self.current_path()
-                    .and_then(|path| crate::drive_colors::resolve(path, custom))
-            })
-            .map(|tint| tint.hue)
-    }
-}
 
-/// The bytes of `shown`, `entry`'s name as shown, that have `words`. They are looked for in the
-/// whole name, as the search did: a word may run into an extension that is hidden.
-fn found_in(words: &NameWords, entry: &Entry, shown: &str) -> Vec<Range<usize>> {
-    let whole = arke_core::tree::leaf(entry.shown_name());
-    if !whole.starts_with(shown) {
-        return words.find(shown);
-    }
-    words
-        .find(whole)
-        .into_iter()
-        .filter(|found| found.start < shown.len())
-        .map(|found| found.start..found.end.min(shown.len()))
-        .collect()
-}
-
-impl Decoration {
     #[cfg(test)]
     fn drew(&self, mark: impl Into<String>) {
         drawn::mark(&self.item, mark);
@@ -445,7 +489,7 @@ impl Decoration {
     }
 
     /// [`Self::name`] as the views draw it, with the words searched for marked.
-    pub(in crate::explorer) fn name_text(&self) -> NameText {
+    pub(crate) fn name_text(&self) -> NameText {
         self.marked_name(theme::found_wash())
     }
 
@@ -465,7 +509,7 @@ impl Decoration {
 
     /// `el`, the item's row or tile, in a hidden item's color if it is one, translucent while it
     /// is cut, and faded while tags it doesn't have are lit.
-    pub(in crate::explorer) fn dress<E: Styled>(&self, el: E) -> E {
+    pub(crate) fn dress<E: Styled>(&self, el: E) -> E {
         #[cfg(test)]
         {
             if self.hidden {
@@ -540,7 +584,7 @@ impl Decoration {
     /// The item's icon, `icon` wide, or its thumbnail, `image` wide, on a display scaled by
     /// `scale`: with the shortcut arrow of a symlink or junction, and the icon of the app that
     /// opens it on one of Arke's own type icons (#280).
-    pub(in crate::explorer) fn visual(
+    pub(crate) fn visual(
         &self,
         entry: &Entry,
         image: Pixels,

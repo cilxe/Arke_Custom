@@ -13,7 +13,6 @@ use gpui::{
     AnimationExt as _, AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent,
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, relative, svg,
 };
-use rust_i18n::t;
 
 use super::{
     Counting, DetailsState, Drive, EST_GAP, EST_HEADING, EST_LINE, FieldMenu, HashState,
