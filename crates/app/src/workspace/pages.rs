@@ -74,11 +74,11 @@ pub(super) enum PageKind {
 impl PageKind {
     fn title(self) -> String {
         let title = match self {
-            Self::Settings => rust_i18n::t!("settings.title"),
-            Self::Recycle => rust_i18n::t!("recycle.title"),
-            Self::Home => rust_i18n::t!("home.title"),
-            Self::WhatsNew => rust_i18n::t!("whats_new.title"),
-            Self::Welcome => rust_i18n::t!("onboarding.welcome"),
+            Self::Settings => t!("settings.title"),
+            Self::Recycle => t!("recycle.title"),
+            Self::Home => t!("home.title"),
+            Self::WhatsNew => t!("whats_new.title"),
+            Self::Welcome => t!("onboarding.welcome"),
         };
         title.into_owned()
     }
@@ -608,7 +608,7 @@ impl Workspace {
         // Arke_Custom: an administrator window says so in the title too, not only by the
         // shield in the title row, so the taskbar tells it from the normal Arke.
         let admin = if cx.has_global::<crate::explorer::AdminAlone>() {
-            format!(" {}", rust_i18n::t!("title.admin_suffix"))
+            format!(" {}", t!("title.admin_suffix"))
         } else {
             String::new()
         };
