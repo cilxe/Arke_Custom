@@ -259,6 +259,22 @@ fn associations_changed() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
+/// Whether this exe is a program set aside by a failed update or install, running as
+/// `arke.exe.kept`: that name goes again once the real name is free, so a registration
+/// naming it would be left pointing at a path that no longer exists, and the copy that
+/// later has its name back would be refused as another program holding the keys. The
+/// folder handler keeps the same guard (`exe_follow::name_before_setup` in the app).
+fn set_aside_name(exe: &Path) -> bool {
+    exe.to_str()
+        .and_then(|exe| exe.strip_suffix(".kept"))
+        .map(Path::new)
+        .is_some_and(|before| {
+            before
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        })
+}
+
 /// Makes the registration current for this exe and the embedded DLL, extracting and writing
 /// whatever is missing. Refuses (writing nothing) when another program holds a key Arke
 /// needs. The trigger only ever runs after this has succeeded.
@@ -273,6 +289,12 @@ fn ensure_registered(dll: &[u8]) -> Result<bool, Failure> {
     }
     let exe = std::env::current_exe()
         .map_err(|e| Failure::registration(format!("finding this exe: {e}")))?;
+    if set_aside_name(&exe) {
+        return Err(Failure::registration(format!(
+            "this program is set aside as {}; not registering that name",
+            exe.display()
+        )));
+    }
     let dll_path = dll_path_for(dll)?;
     let state = registration::state(&UserRegistry, &dll_path, &exe)
         .map_err(|e| Failure::registration(e.to_string()))?;
@@ -354,6 +376,15 @@ pub fn follow(enabled: bool, dll: &[u8]) -> Result<(), Failure> {
     }
     let exe = std::env::current_exe()
         .map_err(|e| Failure::registration(format!("finding this exe: {e}")))?;
+    if set_aside_name(&exe) {
+        // Set aside by a failed update or install: the name goes again, and a
+        // registration naming it would strand the copy that gets its name back.
+        log::info!(
+            "start-pin: not registered while this program is {}",
+            exe.display()
+        );
+        return Ok(());
+    }
     let dll_path = dll_path_for(dll)?;
     let state = registration::state(&UserRegistry, &dll_path, &exe)
         .map_err(|e| Failure::registration(e.to_string()))?;
@@ -1023,6 +1054,15 @@ mod tests {
         assert!(!is_plain_sid(""));
         assert!(!is_plain_sid("S-1-5-21-1)(A;;GA;;;WD"));
         assert!(!is_plain_sid("WD"));
+    }
+
+    #[test]
+    fn a_program_set_aside_is_known_by_its_name() {
+        assert!(set_aside_name(Path::new(r"C:\Arke\arke.exe.kept")));
+        assert!(set_aside_name(Path::new(r"C:\Arke\ARKE.EXE.kept")));
+        assert!(!set_aside_name(Path::new(r"C:\Arke\arke.exe")));
+        assert!(!set_aside_name(Path::new(r"C:\Arke\arke.kept")));
+        assert!(!set_aside_name(Path::new(r"C:\Arke\arke.exe.old")));
     }
 
     #[test]
