@@ -916,6 +916,7 @@ mod tests {
         remember("Share", Some(&icon), false);
         let row = crate::menu_rows::Row {
             text: "Share".to_owned(),
+            label: None,
             submenu: false,
             enabled: true,
             access: None,
